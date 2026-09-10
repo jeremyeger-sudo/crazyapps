@@ -26,14 +26,75 @@ export function extractWaveformData(audioBuffer: AudioBuffer, numPoints = 250): 
 }
 
 /**
+ * Converts an ArrayBuffer to a base64 string safely in chunks.
+ */
+export function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  let binary = "";
+  const bytes = new Uint8Array(buffer);
+  const len = bytes.byteLength;
+  const chunkSz = 0x8000;
+  for (let i = 0; i < len; i += chunkSz) {
+    binary += String.fromCharCode.apply(null, Array.from(bytes.subarray(i, i + chunkSz)));
+  }
+  return btoa(binary);
+}
+
+/**
+ * Prepares audio payload guaranteed to stay under 2.5MB (< 3.3MB base64)
+ * so it never exceeds Vercel or Next.js payload limits.
+ */
+export async function prepareAudioForAnalysis(
+  file: File,
+  audioBuffer: AudioBuffer
+): Promise<{ base64: string; mimeType: string; duration: number; clipDuration: number }> {
+  const totalDuration = audioBuffer.duration;
+
+  // 1. If file is already compressed audio (MP3/M4A/AAC/OGG) and under 2.2 MB, send directly!
+  const isCompressedFormat =
+    file.type.match(/audio\/(mpeg|mp3|ogg|aac|m4a|webm)/i) ||
+    file.name.match(/\.(mp3|m4a|aac|ogg|webm)$/i);
+
+  if (isCompressedFormat && file.size <= 2.2 * 1024 * 1024) {
+    const arrayBuffer = await file.arrayBuffer();
+    const base64 = arrayBufferToBase64(arrayBuffer);
+    return {
+      base64,
+      mimeType: file.type || "audio/mp3",
+      duration: totalDuration,
+      clipDuration: totalDuration,
+    };
+  }
+
+  // 2. Otherwise downsample to compact mono PCM WAV capped at 1.8 MB (base64 ~2.4 MB)
+  const maxClipSeconds = Math.min(totalDuration, 120); // up to 2 minutes
+  const maxSamples = 880000; // max ~1.76 MB raw WAV
+  let targetSampleRate = 8000;
+  if (maxClipSeconds * targetSampleRate > maxSamples) {
+    targetSampleRate = Math.floor(maxSamples / maxClipSeconds);
+  }
+
+  const { base64, mimeType, duration: renderedDuration } = await downsampleAndEncodeWav(
+    audioBuffer,
+    targetSampleRate,
+    maxClipSeconds
+  );
+
+  return {
+    base64,
+    mimeType,
+    duration: totalDuration,
+    clipDuration: renderedDuration,
+  };
+}
+
+/**
  * Encodes an AudioBuffer into a mono 16-bit PCM WAV file.
- * Downsamples to targetSampleRate (default 16kHz) to ensure small payload (<2.5MB)
- * for Vercel serverless functions.
+ * Kept strictly under 1.8MB to avoid Vercel 4.5MB request limit.
  */
 export async function downsampleAndEncodeWav(
   audioBuffer: AudioBuffer,
-  targetSampleRate = 16000,
-  maxDurationSec = 300
+  targetSampleRate = 8000,
+  maxDurationSec = 120
 ): Promise<{ base64: string; mimeType: string; duration: number; sizeBytes: number }> {
   const duration = Math.min(audioBuffer.duration, maxDurationSec);
   const targetLength = Math.floor(duration * targetSampleRate);
@@ -56,22 +117,13 @@ export async function downsampleAndEncodeWav(
 
   // Convert float32 [-1, 1] to 16-bit PCM WAV
   const wavBuffer = createWavBuffer(monoData, targetSampleRate);
-
-  // Convert to base64
-  let binary = "";
-  const bytes = new Uint8Array(wavBuffer);
-  const len = bytes.byteLength;
-  const chunkSz = 0x8000;
-  for (let i = 0; i < len; i += chunkSz) {
-    binary += String.fromCharCode.apply(null, Array.from(bytes.subarray(i, i + chunkSz)));
-  }
-  const base64 = btoa(binary);
+  const base64 = arrayBufferToBase64(wavBuffer);
 
   return {
     base64,
     mimeType: "audio/wav",
     duration,
-    sizeBytes: len,
+    sizeBytes: wavBuffer.byteLength,
   };
 }
 

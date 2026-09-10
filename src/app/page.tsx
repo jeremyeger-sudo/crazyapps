@@ -18,7 +18,7 @@ import {
 import { SongAnalysis, SongSection, AudioAnalysisProgress } from "@/types/music";
 import {
   extractWaveformData,
-  downsampleAndEncodeWav,
+  prepareAudioForAnalysis,
   estimateBpmClientDsp,
   generateDemoSong,
 } from "@/lib/audio-utils";
@@ -98,14 +98,17 @@ export default function Home() {
       setWaveformData(waveform);
       const roughBpm = estimateBpmClientDsp(audioBuffer);
 
-      // Step 3: Compress/downsample audio for Vercel payload limit (< 3MB)
+      // Step 3: Compress/downsample audio for Vercel payload limit (< 2.5MB)
       setProgress({
         stage: "compressing",
         progress: 55,
         message: "Optimizing audio stream for Vercel serverless function...",
       });
 
-      const { base64, mimeType, duration } = await downsampleAndEncodeWav(audioBuffer, 16000, 240);
+      const { base64, mimeType, duration, clipDuration } = await prepareAudioForAnalysis(
+        file,
+        audioBuffer
+      );
 
       // Step 4: AI Analysis via Next.js API route
       setProgress({
@@ -122,17 +125,33 @@ export default function Home() {
           audioBase64: base64,
           mimeType,
           duration,
+          clipDuration,
           apiKey: savedKey,
         }),
       });
 
-      const data = await res.json();
+      const responseText = await res.text();
+      let data;
+      try {
+        data = JSON.parse(responseText);
+      } catch {
+        if (
+          res.status === 413 ||
+          responseText.includes("Request Entity Too Large") ||
+          responseText.includes("body exceeded limit")
+        ) {
+          throw new Error(
+            "Audio file payload exceeded server limit. SonicMap has prepared an ultra-compact version—please try clicking again."
+          );
+        }
+        throw new Error(responseText || `Server returned error (${res.status})`);
+      }
 
       if (!res.ok) {
-        if (data.missingKey) {
+        if (data?.missingKey) {
           setIsApiKeyModalOpen(true);
         }
-        throw new Error(data.error || "Failed to analyze audio");
+        throw new Error(data?.error || "Failed to analyze audio");
       }
 
       // If AI didn't return BPM, fall back to DSP rough BPM

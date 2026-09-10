@@ -7,7 +7,13 @@ export const maxDuration = 60; // Allow Vercel functions up to 60s
 export async function POST(req: Request) {
   try {
     const body = await req.json();
-    const { audioBase64, mimeType = "audio/wav", duration = 30, apiKey: clientApiKey } = body;
+    const {
+      audioBase64,
+      mimeType = "audio/wav",
+      duration = 30,
+      clipDuration,
+      apiKey: clientApiKey,
+    } = body;
 
     if (!audioBase64) {
       return NextResponse.json(
@@ -36,7 +42,10 @@ Identify the exact BPM (tempo), Musical Key & Scale, Time Signature, and a secti
 For each section, specify the chord progression (e.g. ["C", "G", "Am", "F"]), musical instrumentation, energy level, and description.
 Also extract a chronological chordsTimeline marking when each chord occurs.`;
 
-    const prompt = `Analyze this audio track (approx ${Math.round(duration)} seconds long). Return the musical key, scale, exact BPM, time signature, song structure with timestamps and chords for every section, and chronological chord events.`;
+    const isClip = clipDuration && clipDuration < duration - 5;
+    const prompt = isClip
+      ? `Analyze this audio track (audio clip: first ${Math.round(clipDuration)}s, total song length: ${Math.round(duration)}s). Return the musical key, scale, exact BPM, time signature, song structure across the song with timestamps and chords for every section, and chronological chord events.`
+      : `Analyze this audio track (approx ${Math.round(duration)} seconds long). Return the musical key, scale, exact BPM, time signature, song structure with timestamps and chords for every section, and chronological chord events.`;
 
     const response = await ai.models.generateContent({
       model: "gemini-2.5-flash",
