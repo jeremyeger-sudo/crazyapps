@@ -122,7 +122,7 @@ export function MetricsCards({ analysis }: MetricsCardsProps) {
 
         <div className="mt-3 flex items-center justify-between pt-2 border-t border-zinc-800/60 text-xs text-zinc-400">
           <span>Camelot: <strong className="text-violet-300">{analysis.camelotKey || "N/A"}</strong></span>
-          <span>{analysis.tuning || "A440 Hz"}</span>
+          <span>{analysis.tuning && analysis.tuning.length < 25 ? analysis.tuning : "A440 Hz Standard"}</span>
         </div>
       </div>
 
