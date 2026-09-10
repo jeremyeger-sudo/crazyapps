@@ -114,7 +114,7 @@ export default function Home() {
       setProgress({
         stage: "ai-analyzing",
         progress: 75,
-        message: "Gemini 2.5 Flash analyzing chords, key, and song structure...",
+        message: "Gemini AI analyzing chords, key, and song structure...",
       });
 
       const savedKey = localStorage.getItem("gemini_api_key") || undefined;
@@ -402,7 +402,7 @@ export default function Home() {
                   {analysis.title || audioFile?.name || "Uploaded Song"}
                 </h2>
                 <p className="text-xs text-zinc-400 mt-1">
-                  Analyzed with Gemini 2.5 Flash • {analysis.genre || "Audio Track"} • {analysis.mood || "Dynamic Composition"}
+                  Analyzed with Gemini Flash • {analysis.genre || "Audio Track"} • {analysis.mood || "Dynamic Composition"}
                 </p>
               </div>
             </div>

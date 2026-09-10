@@ -104,7 +104,7 @@ export function AudioUploader({
             </h3>
             <p className="text-sm text-zinc-400">
               {isLoading
-                ? progress?.message || "Processing audio with Gemini 2.5 Flash..."
+                ? progress?.message || "Processing audio with Gemini Flash..."
                 : "Supports MP3, WAV, AAC, M4A, OGG up to 50MB"}
             </p>
           </div>
