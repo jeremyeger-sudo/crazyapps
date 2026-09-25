@@ -20,6 +20,7 @@ export default function InstagramPage() {
   const [file, setFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [imageBase64, setImageBase64] = useState<string | null>(null);
+  const [optimizedBlob, setOptimizedBlob] = useState<Blob | null>(null);
   const [hint, setHint] = useState("");
   const [caption, setCaption] = useState("");
   const [isGenerating, setIsGenerating] = useState(false);
@@ -38,14 +39,14 @@ export default function InstagramPage() {
     }
   }, []);
 
-  // Compress image on client-side so it never exceeds Vercel's 4.5MB request limit
-  const compressImage = async (file: File): Promise<string> => {
+  // Compress image on client-side and enforce Instagram aspect ratios (0.8 to 1.91)
+  const compressImage = async (file: File): Promise<{ base64: string; blob: Blob }> => {
     return new Promise((resolve, reject) => {
       const img = new Image();
       const objectUrl = URL.createObjectURL(file);
       img.onload = () => {
         URL.revokeObjectURL(objectUrl);
-        const maxDim = 1600;
+        const maxDim = 1440;
         let { width, height } = img;
 
         if (width > maxDim || height > maxDim) {
@@ -58,17 +59,48 @@ export default function InstagramPage() {
           }
         }
 
+        // Clamp to Instagram allowed aspect ratio: 0.8 (4:5) to 1.91 (1.91:1)
+        const ratio = width / height;
+        let targetWidth = width;
+        let targetHeight = height;
+        let offsetX = 0;
+        let offsetY = 0;
+
+        if (ratio < 0.8) {
+          // Too vertical: pad width to fit 4:5
+          targetWidth = Math.round(height * 0.8);
+          offsetX = Math.round((targetWidth - width) / 2);
+        } else if (ratio > 1.91) {
+          // Too wide: pad height to fit 1.91:1
+          targetHeight = Math.round(width / 1.91);
+          offsetY = Math.round((targetHeight - height) / 2);
+        }
+
         const canvas = document.createElement("canvas");
-        canvas.width = width;
-        canvas.height = height;
+        canvas.width = targetWidth;
+        canvas.height = targetHeight;
         const ctx = canvas.getContext("2d");
         if (!ctx) {
-          return resolve(img.src);
+          return resolve({ base64: img.src, blob: file });
         }
-        ctx.drawImage(img, 0, 0, width, height);
-        // Compress as JPEG at 0.84 quality (~300KB - 600KB)
-        const compressedBase64 = canvas.toDataURL("image/jpeg", 0.84);
-        resolve(compressedBase64);
+
+        // Dark neutral studio background for padded borders
+        ctx.fillStyle = "#121214";
+        ctx.fillRect(0, 0, targetWidth, targetHeight);
+        ctx.drawImage(img, offsetX, offsetY, width, height);
+
+        // Convert strictly to JPEG
+        canvas.toBlob(
+          (blob) => {
+            const base64 = canvas.toDataURL("image/jpeg", 0.86);
+            resolve({
+              base64,
+              blob: blob || new Blob([], { type: "image/jpeg" }),
+            });
+          },
+          "image/jpeg",
+          0.86
+        );
       };
       img.onerror = () => {
         URL.revokeObjectURL(objectUrl);
@@ -85,15 +117,17 @@ export default function InstagramPage() {
     setFile(selected);
     setError(null);
     setPublishedPostId(null);
+    setOptimizedBlob(null);
 
     const url = URL.createObjectURL(selected);
     setPreviewUrl(url);
 
     if (selected.type.startsWith("image/")) {
       try {
-        setStatusMessage("Optimizing image for fast analysis...");
-        const optimized = await compressImage(selected);
-        setImageBase64(optimized);
+        setStatusMessage("Optimizing image for fast analysis & Instagram specs...");
+        const result = await compressImage(selected);
+        setImageBase64(result.base64);
+        setOptimizedBlob(result.blob);
         setStatusMessage(null);
       } catch (err) {
         console.error("Compression fallback to raw reader:", err);
@@ -180,9 +214,24 @@ export default function InstagramPage() {
     try {
       let publicUrl: string | undefined = undefined;
 
-      // If video or file is large (> 3MB), upload directly to tmpfiles from browser to bypass Vercel 4.5MB limit
-      if (file.type.startsWith("video/") || file.size > 3 * 1024 * 1024) {
-        setStatusMessage("Uploading media to staging host...");
+      // For images, ALWAYS upload the optimized JPEG blob to tmpfiles so Meta receives a guaranteed valid JPEG
+      if (optimizedBlob) {
+        setStatusMessage("Staging optimized JPEG for Instagram ingest...");
+        const formData = new FormData();
+        formData.append("file", optimizedBlob, "studio_post.jpg");
+        const stageRes = await fetch("https://tmpfiles.org/api/v1/upload", {
+          method: "POST",
+          body: formData,
+        });
+
+        if (stageRes.ok) {
+          const stageData = await stageRes.json();
+          if (stageData?.data?.url) {
+            publicUrl = stageData.data.url.replace("tmpfiles.org/", "tmpfiles.org/dl/");
+          }
+        }
+      } else if (file.type.startsWith("video/")) {
+        setStatusMessage("Uploading video to staging host...");
         const formData = new FormData();
         formData.append("file", file);
         const stageRes = await fetch("https://tmpfiles.org/api/v1/upload", {

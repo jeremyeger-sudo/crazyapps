@@ -39,9 +39,13 @@ export async function POST(req: Request) {
       const cleanBase64 = imageBase64.replace(/^data:[^;]+;base64,/, "");
       const buffer = Buffer.from(cleanBase64, "base64");
 
+      const isVid =
+        providedIsVideo ?? (mimeType.startsWith("video/") || mimeType.includes("mp4") || mimeType.includes("mov"));
+      const extension = isVid ? "mp4" : "jpg";
+      const finalMime = isVid ? "video/mp4" : "image/jpeg";
+
       const formData = new FormData();
-      const extension = mimeType.includes("png") ? "png" : mimeType.includes("mp4") ? "mp4" : "jpg";
-      const blob = new Blob([buffer], { type: mimeType });
+      const blob = new Blob([buffer], { type: finalMime });
       formData.append("file", blob, `upload.${extension}`);
 
       // Upload to tmpfiles for Meta server ingest
