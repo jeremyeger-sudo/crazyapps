@@ -51,29 +51,34 @@ async def run_agent_cycle():
         """
 
         try:
-            # Using client.aio with retry for transient high-demand spikes and rate limits
+            models_to_try = [
+                "gemini-3.5-flash-lite",
+                "gemini-3.8-flash",
+                "gemini-3.1-flash-lite",
+                "gemini-flash-lite-latest",
+            ]
             response = None
-            for attempt in range(3):
+            for model_name in models_to_try:
                 try:
                     response = await client.aio.models.generate_content(
-                        model="gemini-3.8-flash",
+                        model=model_name,
                         contents=prompt,
                         config=types.GenerateContentConfig(
                             system_instruction=STUDIO_GROUNDING,
                             temperature=0.4,
                         ),
                     )
-                    break
+                    if response and response.text:
+                        break
                 except Exception as err:
                     err_msg = str(err)
-                    if "503" in err_msg and attempt < 2:
-                        print(f"[Gemini 503 high demand, retrying in {2 * (attempt + 1)}s...]")
-                        await asyncio.sleep(2 * (attempt + 1))
-                    elif "429" in err_msg or "RESOURCE_EXHAUSTED" in err_msg:
-                        print("[Gemini 429 rate limit reached, cooling down for 60s...]")
-                        await asyncio.sleep(60)
+                    if "503" in err_msg or "429" in err_msg or "RESOURCE_EXHAUSTED" in err_msg:
+                        print(f"[{model_name} quota/rate limit, falling back...]")
+                        await asyncio.sleep(1)
+                        continue
                     else:
-                        raise err
+                        print(f"[{model_name} error: {err_msg}]")
+                        continue
 
             if not response or not response.text:
                 continue
