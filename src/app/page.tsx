@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
+import Link from "next/link";
 import confetti from "canvas-confetti";
 import {
   Music,
@@ -15,6 +16,7 @@ import {
   FileText,
   Check,
 } from "lucide-react";
+import { InstagramIcon } from "@/components/InstagramIcon";
 import { SongAnalysis, SongSection, AudioAnalysisProgress } from "@/types/music";
 import {
   extractWaveformData,
@@ -313,6 +315,15 @@ export default function Home() {
                 </button>
               </>
             )}
+
+            <Link
+              href="/instagram"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-pink-500/30 bg-pink-500/10 px-3.5 py-2 text-xs font-semibold text-pink-300 hover:bg-pink-500/20 hover:text-white transition shadow-sm"
+              title="Open Instagram Studio AI Post Creator"
+            >
+              <InstagramIcon className="w-3.5 h-3.5 text-pink-400" />
+              <span>Instagram Studio</span>
+            </Link>
 
             <button
               onClick={() => setIsApiKeyModalOpen(true)}
