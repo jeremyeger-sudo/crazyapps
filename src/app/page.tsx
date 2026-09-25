@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useRef } from "react";
+import React, { useState, useRef, useEffect } from "react";
 import confetti from "canvas-confetti";
 import {
   Upload,
@@ -11,8 +11,10 @@ import {
   AlertCircle,
   RefreshCw,
   Image as ImageIcon,
+  Key,
 } from "lucide-react";
 import { InstagramIcon } from "@/components/InstagramIcon";
+import { SettingsModal } from "@/components/SettingsModal";
 
 export default function InstagramPage() {
   const [file, setFile] = useState<File | null>(null);
@@ -22,11 +24,19 @@ export default function InstagramPage() {
   const [caption, setCaption] = useState("");
   const [isGenerating, setIsGenerating] = useState(false);
   const [isPublishing, setIsPublishing] = useState(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [hasCustomKey, setHasCustomKey] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [publishedPostId, setPublishedPostId] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      setHasCustomKey(Boolean(localStorage.getItem("zm_gemini_api_key")));
+    }
+  }, []);
 
   // Compress image on client-side so it never exceeds Vercel's 4.5MB request limit
   const compressImage = async (file: File): Promise<string> => {
@@ -129,6 +139,8 @@ export default function InstagramPage() {
     setIsGenerating(true);
     setError(null);
 
+    const clientKey = typeof window !== "undefined" ? localStorage.getItem("zm_gemini_api_key") || "" : "";
+
     try {
       const res = await fetch("/api/instagram/generate", {
         method: "POST",
@@ -137,6 +149,7 @@ export default function InstagramPage() {
           imageBase64,
           mimeType: "image/jpeg",
           hint,
+          apiKey: clientKey || undefined,
         }),
       });
 
@@ -144,7 +157,11 @@ export default function InstagramPage() {
       setCaption(data.caption);
     } catch (err: unknown) {
       console.error(err);
-      setError(err instanceof Error ? err.message : "Error generating caption");
+      const msg = err instanceof Error ? err.message : "Error generating caption";
+      setError(msg);
+      if (msg.includes("GEMINI_API_KEY is not configured")) {
+        setIsSettingsOpen(true);
+      }
     } finally {
       setIsGenerating(false);
     }
@@ -156,6 +173,9 @@ export default function InstagramPage() {
     setIsPublishing(true);
     setError(null);
     setStatusMessage("Staging media and publishing to Instagram...");
+
+    const clientIgId = typeof window !== "undefined" ? localStorage.getItem("zm_ig_user_id") || "" : "";
+    const clientToken = typeof window !== "undefined" ? localStorage.getItem("zm_meta_access_token") || "" : "";
 
     try {
       let publicUrl: string | undefined = undefined;
@@ -188,6 +208,8 @@ export default function InstagramPage() {
           mimeType: file.type || "image/jpeg",
           caption,
           isVideo: file.type.startsWith("video/"),
+          igUserId: clientIgId || undefined,
+          accessToken: clientToken || undefined,
         }),
       });
 
@@ -202,7 +224,11 @@ export default function InstagramPage() {
       });
     } catch (err: unknown) {
       console.error(err);
-      setError(err instanceof Error ? err.message : "Error publishing to Instagram");
+      const msg = err instanceof Error ? err.message : "Error publishing to Instagram";
+      setError(msg);
+      if (msg.includes("not configured on Vercel or provided in settings")) {
+        setIsSettingsOpen(true);
+      }
     } finally {
       setIsPublishing(false);
       setStatusMessage(null);
@@ -239,15 +265,36 @@ export default function InstagramPage() {
             </div>
           </div>
 
-          <a
-            href="https://zmaudiolabs.com"
-            target="_blank"
-            rel="noreferrer"
-            className="flex items-center gap-1.5 text-xs font-semibold text-zinc-300 hover:text-white transition-colors bg-zinc-900 border border-zinc-800 hover:border-pink-500/40 px-3.5 py-2 rounded-xl"
-          >
-            <span>zmaudiolabs.com ↗</span>
-          </a>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setIsSettingsOpen(true)}
+              className={`flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-xl border transition ${
+                hasCustomKey
+                  ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/20"
+                  : "bg-zinc-900 border-zinc-800 text-zinc-300 hover:text-white hover:border-zinc-700"
+              }`}
+              title="Configure API Keys and Credentials"
+            >
+              <Key className="w-3.5 h-3.5 text-pink-400" />
+              <span>{hasCustomKey ? "Keys Active" : "API Keys"}</span>
+            </button>
+
+            <a
+              href="https://zmaudiolabs.com"
+              target="_blank"
+              rel="noreferrer"
+              className="flex items-center gap-1.5 text-xs font-semibold text-zinc-300 hover:text-white transition-colors bg-zinc-900 border border-zinc-800 hover:border-pink-500/40 px-3.5 py-2 rounded-xl"
+            >
+              <span>zmaudiolabs.com ↗</span>
+            </a>
+          </div>
         </header>
+
+        <SettingsModal
+          isOpen={isSettingsOpen}
+          onClose={() => setIsSettingsOpen(false)}
+          onSaved={() => setHasCustomKey(true)}
+        />
 
         {statusMessage && (
           <div className="p-3.5 rounded-xl bg-pink-950/40 border border-pink-500/30 text-pink-200 text-xs flex items-center gap-2.5 animate-pulse">

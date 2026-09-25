@@ -15,13 +15,16 @@ export async function POST(req: Request) {
       isVideo: providedIsVideo,
     } = body;
 
-    const igUserId = process.env.INSTAGRAM_ACCOUNT_ID;
-    const accessToken = process.env.META_ACCESS_TOKEN;
+    const igUserId = body.igUserId || process.env.INSTAGRAM_ACCOUNT_ID;
+    const accessToken = body.accessToken || process.env.META_ACCESS_TOKEN;
 
     if (!igUserId || !accessToken) {
       return NextResponse.json(
-        { error: "INSTAGRAM_ACCOUNT_ID and META_ACCESS_TOKEN must be configured in environment variables." },
-        { status: 500 }
+        {
+          error:
+            "INSTAGRAM_ACCOUNT_ID and META_ACCESS_TOKEN are not configured on Vercel or provided in settings.",
+        },
+        { status: 401 }
       );
     }
 
