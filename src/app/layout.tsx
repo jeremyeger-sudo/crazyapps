@@ -13,9 +13,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "SonicMap - Song BPM, Structure & Chord Progression Analyzer",
+  title: "ZM Audio Labs | AI Instagram Studio Manager",
   description:
-    "Upload any MP3 or audio track to analyze BPM, song structure (verse, chorus, bridge), and chord progression.",
+    "Autonomous Instagram post creator, caption generator, and studio manager for @zmaudiolabs powered by Gemini 3.8 Flash.",
 };
 
 export default function RootLayout({

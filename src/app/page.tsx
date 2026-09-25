@@ -1,483 +1,408 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
-import Link from "next/link";
+import React, { useState, useRef } from "react";
 import confetti from "canvas-confetti";
 import {
-  Music,
+  Upload,
   Sparkles,
-  Download,
-  Key,
+  Send,
+  ArrowLeft,
+  CheckCircle2,
+  AlertCircle,
   RefreshCw,
-  Info,
-  Layers,
-  Activity,
-  Music2,
-  FileText,
-  Check,
+  Image as ImageIcon,
 } from "lucide-react";
 import { InstagramIcon } from "@/components/InstagramIcon";
-import { SongAnalysis, SongSection, AudioAnalysisProgress } from "@/types/music";
-import {
-  extractWaveformData,
-  prepareAudioForAnalysis,
-  estimateBpmClientDsp,
-  generateDemoSong,
-} from "@/lib/audio-utils";
-import { AudioUploader } from "@/components/AudioUploader";
-import { MetricsCards } from "@/components/MetricsCards";
-import { WaveformPlayer } from "@/components/WaveformPlayer";
-import { SongStructureTimeline } from "@/components/SongStructureTimeline";
-import { ChordProgressionView } from "@/components/ChordProgressionView";
-import { ApiKeyModal } from "@/components/ApiKeyModal";
 
-export default function Home() {
-  const [audioFile, setAudioFile] = useState<File | null>(null);
-  const [audioUrl, setAudioUrl] = useState<string | null>(null);
-  const [waveformData, setWaveformData] = useState<number[]>([]);
-  const [analysis, setAnalysis] = useState<SongAnalysis | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
-  const [progress, setProgress] = useState<AudioAnalysisProgress | null>(null);
-  const [currentTime, setCurrentTime] = useState(0);
+export default function InstagramPage() {
+  const [file, setFile] = useState<File | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [imageBase64, setImageBase64] = useState<string | null>(null);
+  const [hint, setHint] = useState("");
+  const [caption, setCaption] = useState("");
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [isPublishing, setIsPublishing] = useState(false);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [isApiKeyModalOpen, setIsApiKeyModalOpen] = useState(false);
-  const [hasApiKey, setHasApiKey] = useState(() =>
-    typeof window !== "undefined" ? Boolean(localStorage.getItem("gemini_api_key")) : false
-  );
-  const [copiedSummary, setCopiedSummary] = useState(false);
+  const [publishedPostId, setPublishedPostId] = useState<string | null>(null);
 
-  const audioContextRef = useRef<AudioContext | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Clean up object URLs
-  useEffect(() => {
-    return () => {
-      if (audioUrl) {
-        URL.revokeObjectURL(audioUrl);
-      }
-    };
-  }, [audioUrl]);
+  // Compress image on client-side so it never exceeds Vercel's 4.5MB request limit
+  const compressImage = async (file: File): Promise<string> => {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      const objectUrl = URL.createObjectURL(file);
+      img.onload = () => {
+        URL.revokeObjectURL(objectUrl);
+        const maxDim = 1600;
+        let { width, height } = img;
 
-  // Determine currently active section based on currentTime
-  const activeSection: SongSection | null =
-    analysis?.sections?.find(
-      (sec) => currentTime >= sec.startTime && currentTime <= sec.endTime
-    ) || null;
+        if (width > maxDim || height > maxDim) {
+          if (width > height) {
+            height = Math.round((height * maxDim) / width);
+            width = maxDim;
+          } else {
+            width = Math.round((width * maxDim) / height);
+            height = maxDim;
+          }
+        }
 
-  const handleProcessAudio = async (file: File) => {
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          return resolve(img.src);
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        // Compress as JPEG at 0.84 quality (~300KB - 600KB)
+        const compressedBase64 = canvas.toDataURL("image/jpeg", 0.84);
+        resolve(compressedBase64);
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(objectUrl);
+        reject(new Error("Failed to load image for optimization"));
+      };
+      img.src = objectUrl;
+    });
+  };
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const selected = e.target.files?.[0];
+    if (!selected) return;
+
+    setFile(selected);
     setError(null);
-    setIsLoading(true);
-    setAudioFile(file);
+    setPublishedPostId(null);
 
-    // Create playable preview URL
-    if (audioUrl) URL.revokeObjectURL(audioUrl);
-    const newUrl = URL.createObjectURL(file);
-    setAudioUrl(newUrl);
+    const url = URL.createObjectURL(selected);
+    setPreviewUrl(url);
+
+    if (selected.type.startsWith("image/")) {
+      try {
+        setStatusMessage("Optimizing image for fast analysis...");
+        const optimized = await compressImage(selected);
+        setImageBase64(optimized);
+        setStatusMessage(null);
+      } catch (err) {
+        console.error("Compression fallback to raw reader:", err);
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          setImageBase64(reader.result as string);
+          setStatusMessage(null);
+        };
+        reader.readAsDataURL(selected);
+      }
+    } else {
+      // For video or other media, read as base64
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        setImageBase64(reader.result as string);
+      };
+      reader.readAsDataURL(selected);
+    }
+  };
+
+  const parseSafeJson = async (res: Response) => {
+    const text = await res.text();
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      if (res.status === 413 || text.includes("Request Entity Too Large") || text.includes("FUNCTION_PAYLOAD_TOO_LARGE")) {
+        throw new Error(
+          "File payload exceeded server limit (4.5MB). For large videos, please compress or trim under 4MB."
+        );
+      }
+      throw new Error(text || `Server returned error (${res.status})`);
+    }
+    if (!res.ok) {
+      throw new Error(data?.error || `Server returned error (${res.status})`);
+    }
+    return data;
+  };
+
+  const handleGenerateCaption = async () => {
+    if (!imageBase64 || !file) return;
+
+    setIsGenerating(true);
+    setError(null);
 
     try {
-      // Step 1: Decode Audio Buffer via Web Audio API
-      setProgress({
-        stage: "decoding",
-        progress: 15,
-        message: "Decoding audio in browser...",
-      });
-
-      const arrayBuffer = await file.arrayBuffer();
-      if (!audioContextRef.current) {
-        audioContextRef.current = new (window.AudioContext ||
-          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)();
-      }
-
-      const audioBuffer = await audioContextRef.current.decodeAudioData(arrayBuffer.slice(0));
-
-      // Step 2: Extract Waveform & Quick Client DSP BPM
-      setProgress({
-        stage: "dsp-analyzing",
-        progress: 35,
-        message: "Generating waveform & calculating tempo metrics...",
-      });
-
-      const waveform = extractWaveformData(audioBuffer, 220);
-      setWaveformData(waveform);
-      const roughBpm = estimateBpmClientDsp(audioBuffer);
-
-      // Step 3: Compress/downsample audio for Vercel payload limit (< 2.5MB)
-      setProgress({
-        stage: "compressing",
-        progress: 55,
-        message: "Optimizing audio stream for Vercel serverless function...",
-      });
-
-      const { base64, mimeType, duration, clipDuration } = await prepareAudioForAnalysis(
-        file,
-        audioBuffer
-      );
-
-      // Step 4: AI Analysis via Next.js API route
-      setProgress({
-        stage: "ai-analyzing",
-        progress: 75,
-        message: "Gemini AI analyzing chords, key, and song structure...",
-      });
-
-      const savedKey = localStorage.getItem("gemini_api_key") || undefined;
-      const res = await fetch("/api/analyze", {
+      const res = await fetch("/api/instagram/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          audioBase64: base64,
-          mimeType,
-          duration,
-          clipDuration,
-          apiKey: savedKey,
+          imageBase64,
+          mimeType: "image/jpeg",
+          hint,
         }),
       });
 
-      const responseText = await res.text();
-      let data;
-      try {
-        data = JSON.parse(responseText);
-      } catch {
-        if (
-          res.status === 413 ||
-          responseText.includes("Request Entity Too Large") ||
-          responseText.includes("body exceeded limit")
-        ) {
-          throw new Error(
-            "Audio file payload exceeded server limit. SonicMap has prepared an ultra-compact version—please try clicking again."
-          );
+      const data = await parseSafeJson(res);
+      setCaption(data.caption);
+    } catch (err: unknown) {
+      console.error(err);
+      setError(err instanceof Error ? err.message : "Error generating caption");
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
+  const handlePublish = async () => {
+    if (!caption || !file) return;
+
+    setIsPublishing(true);
+    setError(null);
+    setStatusMessage("Staging media and publishing to Instagram...");
+
+    try {
+      let publicUrl: string | undefined = undefined;
+
+      // If video or file is large (> 3MB), upload directly to tmpfiles from browser to bypass Vercel 4.5MB limit
+      if (file.type.startsWith("video/") || file.size > 3 * 1024 * 1024) {
+        setStatusMessage("Uploading media to staging host...");
+        const formData = new FormData();
+        formData.append("file", file);
+        const stageRes = await fetch("https://tmpfiles.org/api/v1/upload", {
+          method: "POST",
+          body: formData,
+        });
+
+        if (stageRes.ok) {
+          const stageData = await stageRes.json();
+          if (stageData?.data?.url) {
+            publicUrl = stageData.data.url.replace("tmpfiles.org/", "tmpfiles.org/dl/");
+          }
         }
-        throw new Error(responseText || `Server returned error (${res.status})`);
       }
 
-      if (!res.ok) {
-        if (data?.missingKey) {
-          setIsApiKeyModalOpen(true);
-        }
-        throw new Error(data?.error || "Failed to analyze audio");
-      }
-
-      // If AI didn't return BPM, fall back to DSP rough BPM
-      if (!data.bpm) {
-        data.bpm = roughBpm;
-      }
-
-      setProgress({
-        stage: "complete",
-        progress: 100,
-        message: "Analysis complete!",
+      setStatusMessage("Creating container and publishing on Instagram...");
+      const res = await fetch("/api/instagram/publish", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          publicUrl,
+          imageBase64: publicUrl ? undefined : imageBase64,
+          mimeType: file.type || "image/jpeg",
+          caption,
+          isVideo: file.type.startsWith("video/"),
+        }),
       });
 
-      setAnalysis(data);
+      const data = await parseSafeJson(res);
+      setPublishedPostId(data.postId);
 
-      // Trigger celebratory confetti
       confetti({
-        particleCount: 60,
-        spread: 70,
+        particleCount: 80,
+        spread: 80,
         origin: { y: 0.6 },
-        colors: ["#8b5cf6", "#10b981", "#38bdf8", "#f59e0b"],
+        colors: ["#ec4899", "#8b5cf6", "#f43f5e", "#fb923c"],
       });
     } catch (err: unknown) {
       console.error(err);
-      setError(err instanceof Error ? err.message : "Error processing audio");
+      setError(err instanceof Error ? err.message : "Error publishing to Instagram");
     } finally {
-      setIsLoading(false);
-      setTimeout(() => setProgress(null), 1000);
+      setIsPublishing(false);
+      setStatusMessage(null);
     }
-  };
-
-  const handleDemoSelect = async () => {
-    try {
-      setIsLoading(true);
-      setProgress({
-        stage: "decoding",
-        progress: 20,
-        message: "Synthesizing multi-section musical demo track...",
-      });
-      const { file } = await generateDemoSong();
-      await handleProcessAudio(file);
-    } catch (err) {
-      console.error(err);
-      setError("Failed to synthesize demo song");
-      setIsLoading(false);
-    }
-  };
-
-  const handleReset = () => {
-    setAudioFile(null);
-    if (audioUrl) URL.revokeObjectURL(audioUrl);
-    setAudioUrl(null);
-    setWaveformData([]);
-    setAnalysis(null);
-    setCurrentTime(0);
-    setError(null);
-  };
-
-  const handleExportJson = () => {
-    if (!analysis) return;
-    const blob = new Blob([JSON.stringify(analysis, null, 2)], {
-      type: "application/json",
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${(analysis.title || "song-analysis").toLowerCase().replace(/\s+/g, "_")}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
-  const handleExportSummary = () => {
-    if (!analysis) return;
-    let md = `# ${analysis.title || "Song Analysis"}\n\n`;
-    md += `**BPM**: ${analysis.bpm} (${analysis.timeSignature})\n`;
-    md += `**Key**: ${analysis.key} ${analysis.scale} (Camelot: ${analysis.camelotKey || "N/A"})\n`;
-    md += `**Overall Progression**: ${analysis.overallProgression?.join(" - ") || "N/A"}\n`;
-    md += `**Harmonic Function**: ${analysis.romanNumerals || "N/A"}\n\n`;
-    md += `## Song Structure\n\n`;
-
-    analysis.sections.forEach((s) => {
-      md += `### ${s.name} (${Math.floor(s.startTime)}s - ${Math.floor(s.endTime)}s)\n`;
-      md += `- **Chords**: ${s.chords.join(" - ") || "None"}\n`;
-      if (s.description) md += `- **Description**: ${s.description}\n`;
-      if (s.instrumentation?.length) md += `- **Instruments**: ${s.instrumentation.join(", ")}\n`;
-      md += `\n`;
-    });
-
-    navigator.clipboard.writeText(md);
-    setCopiedSummary(true);
-    setTimeout(() => setCopiedSummary(false), 2000);
   };
 
   return (
-    <div className="min-h-screen bg-zinc-950 text-zinc-100 selection:bg-violet-500 selection:text-white">
-      {/* Background radial gradient glow */}
+    <div className="min-h-screen bg-zinc-950 text-zinc-100 selection:bg-pink-500 selection:text-white">
+      {/* Background ambient glow */}
       <div className="fixed inset-0 pointer-events-none overflow-hidden">
-        <div className="absolute -top-40 left-1/2 -translate-x-1/2 w-[800px] h-[500px] bg-violet-600/10 blur-[130px] rounded-full" />
-        <div className="absolute top-1/3 -left-40 w-[500px] h-[500px] bg-indigo-600/10 blur-[130px] rounded-full" />
-        <div className="absolute bottom-10 right-0 w-[500px] h-[400px] bg-emerald-600/10 blur-[140px] rounded-full" />
+        <div className="absolute -top-40 left-1/2 -translate-x-1/2 w-[800px] h-[500px] bg-pink-600/10 blur-[130px] rounded-full" />
+        <div className="absolute top-1/3 -left-40 w-[500px] h-[500px] bg-purple-600/10 blur-[130px] rounded-full" />
       </div>
 
-      <div className="relative mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-8 space-y-8">
-        {/* Navigation / Header */}
-        <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-zinc-800/80 pb-6">
+      <div className="relative mx-auto max-w-4xl px-4 sm:px-6 py-8 space-y-8">
+        {/* Header */}
+        <header className="flex items-center justify-between border-b border-zinc-800/80 pb-6">
           <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-tr from-violet-600 to-indigo-500 text-white shadow-lg shadow-violet-500/30">
-              <Music className="w-6 h-6" />
+            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-tr from-pink-500 via-rose-500 to-amber-500 text-white shadow-lg shadow-pink-500/30">
+              <InstagramIcon className="w-6 h-6" />
             </div>
             <div>
               <div className="flex items-center gap-2">
                 <h1 className="font-extrabold text-xl sm:text-2xl tracking-tight text-white">
-                  SonicMap
+                  ZM Audio Labs
                 </h1>
-                <span className="rounded-full bg-violet-500/10 border border-violet-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-violet-300">
-                  AI Song Analyzer
+                <span className="rounded-full bg-pink-500/10 border border-pink-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-pink-300">
+                  @zmaudiolabs
                 </span>
               </div>
               <p className="text-xs text-zinc-400">
-                Detect BPM, song arrangement structure, and chord progressions from any MP3
+                1-Step AI Photo & Video Publisher powered by Gemini 3.8 Flash
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
-            {analysis && (
-              <>
-                <button
-                  onClick={handleReset}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900 px-3.5 py-2 text-xs font-medium text-zinc-300 hover:bg-zinc-800 hover:text-white transition"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  New Song
-                </button>
-
-                <button
-                  onClick={handleExportSummary}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900 px-3.5 py-2 text-xs font-medium text-zinc-300 hover:bg-zinc-800 hover:text-white transition"
-                  title="Copy Markdown report to clipboard"
-                >
-                  {copiedSummary ? (
-                    <>
-                      <Check className="w-3.5 h-3.5 text-emerald-400" /> Copied!
-                    </>
-                  ) : (
-                    <>
-                      <FileText className="w-3.5 h-3.5" /> Copy Report
-                    </>
-                  )}
-                </button>
-
-                <button
-                  onClick={handleExportJson}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900 px-3.5 py-2 text-xs font-medium text-zinc-300 hover:bg-zinc-800 hover:text-white transition"
-                  title="Download JSON analysis"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  JSON
-                </button>
-              </>
-            )}
-
-            <Link
-              href="/instagram"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-pink-500/30 bg-pink-500/10 px-3.5 py-2 text-xs font-semibold text-pink-300 hover:bg-pink-500/20 hover:text-white transition shadow-sm"
-              title="Open Instagram Studio AI Post Creator"
-            >
-              <InstagramIcon className="w-3.5 h-3.5 text-pink-400" />
-              <span>Instagram Studio</span>
-            </Link>
-
-            <button
-              onClick={() => setIsApiKeyModalOpen(true)}
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-medium transition ${
-                hasApiKey
-                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20"
-                  : "border-zinc-800 bg-zinc-900 text-zinc-300 hover:bg-zinc-800 hover:text-white"
-              }`}
-            >
-              <Key className="w-3.5 h-3.5" />
-              <span>{hasApiKey ? "API Key Set" : "API Key"}</span>
-            </button>
-          </div>
+          <a
+            href="https://zmaudiolabs.com"
+            target="_blank"
+            rel="noreferrer"
+            className="flex items-center gap-1.5 text-xs font-semibold text-zinc-300 hover:text-white transition-colors bg-zinc-900 border border-zinc-800 hover:border-pink-500/40 px-3.5 py-2 rounded-xl"
+          >
+            <span>zmaudiolabs.com ↗</span>
+          </a>
         </header>
 
-        {/* Error Notification */}
+        {statusMessage && (
+          <div className="p-3.5 rounded-xl bg-pink-950/40 border border-pink-500/30 text-pink-200 text-xs flex items-center gap-2.5 animate-pulse">
+            <RefreshCw className="w-4 h-4 animate-spin text-pink-400 shrink-0" />
+            <span>{statusMessage}</span>
+          </div>
+        )}
+
         {error && (
-          <div className="rounded-2xl border border-rose-500/30 bg-rose-500/10 p-4 text-rose-200 text-sm flex items-start gap-3">
-            <Info className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
-            <div className="flex-1">
-              <p className="font-semibold">Analysis Notice</p>
-              <p className="text-xs text-rose-300/90 mt-0.5 leading-relaxed">{error}</p>
+          <div className="p-4 rounded-xl bg-red-950/40 border border-red-500/30 text-red-300 text-sm flex items-start gap-3">
+            <AlertCircle className="w-5 h-5 shrink-0 mt-0.5 text-red-400" />
+            <div className="flex-1">{error}</div>
+          </div>
+        )}
+
+        {publishedPostId && (
+          <div className="p-5 rounded-2xl bg-gradient-to-r from-emerald-950/60 to-emerald-900/30 border border-emerald-500/40 text-emerald-200 flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <CheckCircle2 className="w-6 h-6 text-emerald-400 shrink-0" />
+              <div>
+                <p className="font-semibold text-sm">Post published live to @zmaudiolabs!</p>
+                <p className="text-xs text-emerald-300/80">Post ID: {publishedPostId}</p>
+              </div>
             </div>
-            <button
-              onClick={() => setIsApiKeyModalOpen(true)}
-              className="rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 px-3 py-1 text-xs font-medium text-white shrink-0"
+            <a
+              href="https://www.instagram.com/zmaudiolabs/"
+              target="_blank"
+              rel="noreferrer"
+              className="text-xs font-semibold px-4 py-2 bg-emerald-500 text-black rounded-lg hover:bg-emerald-400 transition"
             >
-              Set API Key
+              View on Instagram →
+            </a>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          {/* Left Column: Media Uploader & Preview */}
+          <div className="space-y-4">
+            <div
+              onClick={() => fileInputRef.current?.click()}
+              className="relative aspect-square rounded-2xl border-2 border-dashed border-zinc-800 hover:border-pink-500/50 bg-zinc-900/50 cursor-pointer overflow-hidden transition flex flex-col items-center justify-center p-6 text-center group"
+            >
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*,video/*"
+                onChange={handleFileChange}
+                className="hidden"
+              />
+
+              {previewUrl ? (
+                file?.type.startsWith("video/") ? (
+                  <video
+                    src={previewUrl}
+                    controls
+                    className="w-full h-full object-cover rounded-xl"
+                  />
+                ) : (
+                  <img
+                    src={previewUrl}
+                    alt="Studio preview"
+                    className="w-full h-full object-cover rounded-xl"
+                  />
+                )
+              ) : (
+                <div className="space-y-3">
+                  <div className="mx-auto w-12 h-12 rounded-2xl bg-zinc-800/80 flex items-center justify-center text-zinc-400 group-hover:text-pink-400 group-hover:scale-105 transition">
+                    <Upload className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <p className="text-sm font-semibold text-zinc-200">
+                      Tap or drop a studio photo / video
+                    </p>
+                    <p className="text-xs text-zinc-500 mt-1">
+                      Supports JPG, PNG, MP4, MOV (Camera or Gallery)
+                    </p>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Optional Hint */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-zinc-400">
+                Engineer Context / Notes (Optional)
+              </label>
+              <input
+                type="text"
+                placeholder="e.g. Tracking heavy guitars with Sovtek & Ampeg"
+                value={hint}
+                onChange={(e) => setHint(e.target.value)}
+                className="w-full text-xs bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2.5 text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-pink-500/60"
+              />
+            </div>
+
+            <button
+              onClick={handleGenerateCaption}
+              disabled={!file || isGenerating}
+              className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-gradient-to-r from-pink-600 via-rose-600 to-amber-600 hover:from-pink-500 hover:to-amber-500 text-white font-semibold text-sm shadow-lg shadow-pink-600/25 transition disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {isGenerating ? (
+                <>
+                  <RefreshCw className="w-4 h-4 animate-spin" />
+                  <span>Gemini is inspecting gear & drafting...</span>
+                </>
+              ) : (
+                <>
+                  <Sparkles className="w-4 h-4" />
+                  <span>Generate Caption with Gemini Vision</span>
+                </>
+              )}
             </button>
           </div>
-        )}
 
-        {/* Upload State / Landing Screen */}
-        {!analysis ? (
-          <div className="space-y-12">
-            <AudioUploader
-              onFileSelect={handleProcessAudio}
-              onDemoSelect={handleDemoSelect}
-              isLoading={isLoading}
-              progress={progress}
-              currentFileName={audioFile?.name}
-            />
-
-            {/* Feature Highlights */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6 pt-4">
-              <div className="rounded-2xl border border-zinc-800/80 bg-zinc-900/40 p-6 space-y-3 backdrop-blur-sm">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                  <Activity className="w-5 h-5" />
-                </div>
-                <h3 className="font-bold text-base text-white">BPM & Metronome Sync</h3>
-                <p className="text-xs text-zinc-400 leading-relaxed">
-                  Accurately calculates beats per minute, time signature, and tempo stability with
-                  an audible metronome click test.
-                </p>
+          {/* Right Column: Generated Caption & Publishing */}
+          <div className="flex flex-col justify-between space-y-4 bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-5">
+            <div className="space-y-3 flex-1 flex flex-col">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold uppercase tracking-wider text-zinc-400">
+                  Post Caption & Hashtags
+                </span>
+                <span className="text-[11px] text-zinc-500 font-mono">
+                  {caption.length} characters
+                </span>
               </div>
 
-              <div className="rounded-2xl border border-zinc-800/80 bg-zinc-900/40 p-6 space-y-3 backdrop-blur-sm">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-violet-500/10 text-violet-400 border border-violet-500/20">
-                  <Layers className="w-5 h-5" />
-                </div>
-                <h3 className="font-bold text-base text-white">Song Structure Mapping</h3>
-                <p className="text-xs text-zinc-400 leading-relaxed">
-                  Identifies every Intro, Verse, Chorus, Bridge, Solo, and Outro with exact
-                  second-by-second timestamps and proportional arrangement view.
-                </p>
-              </div>
-
-              <div className="rounded-2xl border border-zinc-800/80 bg-zinc-900/40 p-6 space-y-3 backdrop-blur-sm">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
-                  <Music2 className="w-5 h-5" />
-                </div>
-                <h3 className="font-bold text-base text-white">Chord Progression Tracking</h3>
-                <p className="text-xs text-zinc-400 leading-relaxed">
-                  Extracts chord sequences per section, Roman numeral harmonic analysis, and
-                  synchronizes chords in real time with audio playback.
-                </p>
-              </div>
+              <textarea
+                value={caption}
+                onChange={(e) => setCaption(e.target.value)}
+                placeholder="Attach a studio photo on the left and tap 'Generate Caption with Gemini Vision'..."
+                rows={12}
+                className="w-full flex-1 bg-zinc-950/80 border border-zinc-800/80 rounded-xl p-3.5 text-xs text-zinc-200 leading-relaxed placeholder-zinc-600 focus:outline-none focus:border-pink-500/50 resize-none font-mono"
+              />
             </div>
+
+            <button
+              onClick={handlePublish}
+              disabled={!caption || isPublishing}
+              className="w-full flex items-center justify-center gap-2 py-3.5 px-4 rounded-xl bg-gradient-to-r from-pink-500 to-rose-600 hover:from-pink-400 hover:to-rose-500 text-white font-bold text-sm shadow-xl shadow-rose-600/20 transition disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              {isPublishing ? (
+                <>
+                  <RefreshCw className="w-4 h-4 animate-spin" />
+                  <span>Publishing live to Instagram...</span>
+                </>
+              ) : (
+                <>
+                  <Send className="w-4 h-4" />
+                  <span>Publish Live to @zmaudiolabs</span>
+                </>
+              )}
+            </button>
           </div>
-        ) : (
-          /* Song Analysis Dashboard */
-          <main className="space-y-8 animate-in fade-in duration-500">
-            {/* Song Title & Header Summary */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div>
-                <h2 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
-                  {analysis.title || audioFile?.name || "Uploaded Song"}
-                </h2>
-                <p className="text-xs text-zinc-400 mt-1">
-                  Analyzed with Gemini Flash • {analysis.genre || "Audio Track"} • {analysis.mood || "Dynamic Composition"}
-                </p>
-              </div>
-            </div>
-
-            {/* Metrics Overview Cards */}
-            <MetricsCards analysis={analysis} />
-
-            {/* Interactive Waveform Player */}
-            <WaveformPlayer
-              audioUrl={audioUrl}
-              waveformData={waveformData}
-              analysis={analysis}
-              currentTime={currentTime}
-              onTimeUpdate={setCurrentTime}
-              activeSection={activeSection}
-              onSeek={setCurrentTime}
-            />
-
-            {/* Song Structure & Arrangement Timeline */}
-            <SongStructureTimeline
-              sections={analysis.sections}
-              totalDuration={analysis.durationSeconds}
-              currentTime={currentTime}
-              activeSectionId={activeSection?.id || null}
-              onSelectSection={(section) => {
-                setCurrentTime(section.startTime);
-              }}
-            />
-
-            {/* Chord Progression View */}
-            <ChordProgressionView
-              analysis={analysis}
-              currentTime={currentTime}
-              activeSection={activeSection}
-              onSeek={setCurrentTime}
-            />
-
-            {/* Musical Insights / Executive Summary */}
-            {analysis.summary && (
-              <div className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-6 space-y-2 backdrop-blur-sm">
-                <div className="flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-violet-400" />
-                  <h4 className="font-semibold text-sm text-zinc-200">Musical Analysis Notes</h4>
-                </div>
-                <p className="text-xs text-zinc-400 leading-relaxed">{analysis.summary}</p>
-              </div>
-            )}
-          </main>
-        )}
-
-        {/* Footer */}
-        <footer className="border-t border-zinc-900 pt-8 pb-4 text-center text-xs text-zinc-500">
-          <p>
-            SonicMap • Deployable to Vercel with `@google/genai` and Web Audio API
-          </p>
-        </footer>
+        </div>
       </div>
-
-      {/* API Key Modal */}
-      <ApiKeyModal
-        isOpen={isApiKeyModalOpen}
-        onClose={() => setIsApiKeyModalOpen(false)}
-        onSaveKey={(key) => setHasApiKey(Boolean(key))}
-      />
     </div>
   );
 }
