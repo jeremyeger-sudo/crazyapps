@@ -68,15 +68,29 @@ def analyze_media_and_generate_caption(file_path: str, user_hint: str = "") -> s
     if user_hint:
         user_prompt += f" Additional context from the engineer: {user_hint}"
 
-    response = client.models.generate_content(
-        model="gemini-3.8-flash",
-        contents=[media_part, user_prompt],
-        config=types.GenerateContentConfig(
-            system_instruction=STUDIO_VISION_PERSONA,
-            temperature=0.7,
-        ),
-    )
-    return response.text.strip()
+    models_to_try = [
+        "gemini-3.5-flash-lite",
+        "gemini-3.8-flash",
+        "gemini-3.1-flash-lite",
+        "gemini-flash-lite-latest",
+    ]
+    last_err = None
+    for model_name in models_to_try:
+        try:
+            response = client.models.generate_content(
+                model=model_name,
+                contents=[media_part, user_prompt],
+                config=types.GenerateContentConfig(
+                    system_instruction=STUDIO_VISION_PERSONA,
+                    temperature=0.7,
+                ),
+            )
+            return response.text.strip()
+        except Exception as err:
+            last_err = err
+            print(f"[{model_name} quota limited, falling back to next available model...]")
+
+    raise last_err
 
 
 def auto_post(file_path: str, user_hint: str = "", skip_confirm: bool = False):

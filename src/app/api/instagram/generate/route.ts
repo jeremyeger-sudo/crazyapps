@@ -42,24 +42,45 @@ export async function POST(req: Request) {
 
     const cleanBase64 = imageBase64.replace(/^data:[^;]+;base64,/, "");
 
-    const response = await ai.models.generateContent({
-      model: "gemini-3.8-flash",
-      contents: [
-        {
-          inlineData: {
-            data: cleanBase64,
-            mimeType: mimeType,
-          },
-        },
-        prompt,
-      ],
-      config: {
-        systemInstruction: STUDIO_VISION_PERSONA,
-        temperature: 0.7,
-      },
-    });
+    const modelsToTry = [
+      "gemini-3.5-flash-lite",
+      "gemini-3.8-flash",
+      "gemini-3.1-flash-lite",
+      "gemini-flash-lite-latest",
+    ];
 
-    const caption = response.text?.trim() || "";
+    let caption = "";
+    let lastError: unknown = null;
+
+    for (const model of modelsToTry) {
+      try {
+        const response = await ai.models.generateContent({
+          model,
+          contents: [
+            {
+              inlineData: {
+                data: cleanBase64,
+                mimeType: mimeType,
+              },
+            },
+            prompt,
+          ],
+          config: {
+            systemInstruction: STUDIO_VISION_PERSONA,
+            temperature: 0.7,
+          },
+        });
+        caption = response.text?.trim() || "";
+        if (caption) break;
+      } catch (err: unknown) {
+        lastError = err;
+        console.warn(`Model ${model} failed, falling back to next available model...`, err);
+      }
+    }
+
+    if (!caption) {
+      throw lastError || new Error("All AI models failed to generate caption.");
+    }
     return NextResponse.json({ caption });
   } catch (error: unknown) {
     console.error("Gemini caption error:", error);
