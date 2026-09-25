@@ -214,36 +214,34 @@ export default function InstagramPage() {
     try {
       let publicUrl: string | undefined = undefined;
 
-      // For images, ALWAYS upload the optimized JPEG blob to tmpfiles so Meta receives a guaranteed valid JPEG
+      // For images, ALWAYS upload the optimized JPEG blob to Litterbox so Meta receives a guaranteed valid JPEG
       if (optimizedBlob) {
         setStatusMessage("Staging optimized JPEG for Instagram ingest...");
         const formData = new FormData();
-        formData.append("file", optimizedBlob, "studio_post.jpg");
-        const stageRes = await fetch("https://tmpfiles.org/api/v1/upload", {
+        formData.append("reqtype", "fileupload");
+        formData.append("time", "1h");
+        formData.append("fileToUpload", optimizedBlob, "studio_post.jpg");
+        const stageRes = await fetch("https://litterbox.catbox.moe/resources/internals/api.php", {
           method: "POST",
           body: formData,
         });
 
         if (stageRes.ok) {
-          const stageData = await stageRes.json();
-          if (stageData?.data?.url) {
-            publicUrl = stageData.data.url.replace("tmpfiles.org/", "tmpfiles.org/dl/");
-          }
+          publicUrl = (await stageRes.text()).trim();
         }
       } else if (file.type.startsWith("video/")) {
         setStatusMessage("Uploading video to staging host...");
         const formData = new FormData();
-        formData.append("file", file);
-        const stageRes = await fetch("https://tmpfiles.org/api/v1/upload", {
+        formData.append("reqtype", "fileupload");
+        formData.append("time", "1h");
+        formData.append("fileToUpload", file, "studio_video.mp4");
+        const stageRes = await fetch("https://litterbox.catbox.moe/resources/internals/api.php", {
           method: "POST",
           body: formData,
         });
 
         if (stageRes.ok) {
-          const stageData = await stageRes.json();
-          if (stageData?.data?.url) {
-            publicUrl = stageData.data.url.replace("tmpfiles.org/", "tmpfiles.org/dl/");
-          }
+          publicUrl = (await stageRes.text()).trim();
         }
       }
 

@@ -48,24 +48,21 @@ export async function POST(req: Request) {
       const blob = new Blob([buffer], { type: finalMime });
       formData.append("file", blob, `upload.${extension}`);
 
-      // Upload to tmpfiles for Meta server ingest
-      const stageRes = await fetch("https://tmpfiles.org/api/v1/upload", {
+      const stageFormData = new FormData();
+      stageFormData.append("reqtype", "fileupload");
+      stageFormData.append("time", "1h");
+      stageFormData.append("fileToUpload", blob, `studio_post.${extension}`);
+
+      const stageRes = await fetch("https://litterbox.catbox.moe/resources/internals/api.php", {
         method: "POST",
-        body: formData,
+        body: stageFormData,
       });
 
       if (!stageRes.ok) {
         throw new Error(`Failed to stage media for Meta ingestion (${stageRes.status})`);
       }
 
-      const stageData = await stageRes.json();
-      const rawUrl: string = stageData?.data?.url;
-      if (!rawUrl) {
-        throw new Error("Invalid response from media staging service.");
-      }
-
-      // Direct download URL
-      publicUrl = rawUrl.replace("tmpfiles.org/", "tmpfiles.org/dl/");
+      publicUrl = (await stageRes.text()).trim();
     }
 
     const isVideo =
@@ -93,9 +90,19 @@ export async function POST(req: Request) {
 
     const creationId = containerData.id;
 
-    // For videos, wait briefly for Meta encoding
-    if (isVideo) {
-      await new Promise((r) => setTimeout(r, 6000));
+    // Poll until Meta has finished downloading and processing media
+    for (let i = 0; i < 12; i++) {
+      await new Promise((r) => setTimeout(r, 2000));
+      const statusRes = await fetch(`${GRAPH_URL}/${creationId}?fields=status_code&access_token=${accessToken}`);
+      if (statusRes.ok) {
+        const statusData = await statusRes.json();
+        if (statusData?.status_code === "FINISHED") {
+          break;
+        }
+        if (statusData?.status_code === "ERROR") {
+          throw new Error("Meta reported an error processing this image. Please check the image format.");
+        }
+      }
     }
 
     // 2. Publish Media Container

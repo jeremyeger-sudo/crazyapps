@@ -28,28 +28,53 @@ client = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
 
 
 def upload_temp_file(file_path: str) -> str:
-    """Temporarily hosts a local image/video so Meta Graph API can ingest it.
-    
-    Meta downloads the media within seconds and stores it on Instagram's CDN.
-    """
+    """Temporarily hosts a local image/video so Meta Graph API can ingest it."""
     print(f"📦 Staging media for Instagram ingest ({os.path.basename(file_path)})...")
     mime_type, _ = mimetypes.guess_type(file_path)
     if not mime_type:
         mime_type = "image/jpeg"
 
-    with open(file_path, "rb") as f:
+    # For images, clamp aspect ratio to Instagram specs [0.8, 1.91]
+    if mime_type.startswith("image/"):
+        try:
+            from PIL import Image
+            img = Image.open(file_path).convert("RGB")
+            w, h = img.size
+            ratio = w / h
+
+            if ratio < 0.8:
+                new_w = int(h * 0.8)
+                padded = Image.new("RGB", (new_w, h), (18, 18, 20))
+                padded.paste(img, ((new_w - w) // 2, 0))
+                img = padded
+            elif ratio > 1.91:
+                new_h = int(w / 1.91)
+                padded = Image.new("RGB", (w, new_h), (18, 18, 20))
+                padded.paste(img, (0, (new_h - h) // 2))
+                img = padded
+
+            temp_jpg = "temp_staged_post.jpg"
+            img.save(temp_jpg, "JPEG", quality=90)
+            file_to_send = temp_jpg
+            ext = "jpg"
+            mime_type = "image/jpeg"
+        except Exception:
+            file_to_send = file_path
+            ext = "jpg"
+    else:
+        file_to_send = file_path
+        ext = "mp4"
+
+    with open(file_to_send, "rb") as f:
         res = requests.post(
-            "https://tmpfiles.org/api/v1/upload",
-            files={"file": (os.path.basename(file_path), f, mime_type)},
+            "https://litterbox.catbox.moe/resources/internals/api.php",
+            data={"reqtype": "fileupload", "time": "1h"},
+            files={"fileToUpload": (f"studio_post.{ext}", f, mime_type)},
             timeout=30,
         )
         res.raise_for_status()
-        data = res.json()
 
-    # Convert https://tmpfiles.org/12345/name.jpg -> https://tmpfiles.org/dl/12345/name.jpg (direct download URL)
-    raw_url = data["data"]["url"]
-    direct_url = raw_url.replace("tmpfiles.org/", "tmpfiles.org/dl/")
-    return direct_url
+    return res.text.strip()
 
 
 def analyze_media_and_generate_caption(file_path: str, user_hint: str = "") -> str:
@@ -123,12 +148,22 @@ def auto_post(file_path: str, user_hint: str = "", skip_confirm: bool = False):
     
     if is_video:
         creation_id = ig_tools.create_media_container(video_url=public_url, caption=caption)
-        # Give Meta a few seconds to process video before publishing
-        print("⏳ Waiting for Meta video processing...")
-        time.sleep(10)
-        result = ig_tools.publish_media_container(creation_id)
     else:
-        result = ig_tools.publish_photo(image_url=public_url, caption=caption)
+        creation_id = ig_tools.create_media_container(image_url=public_url, caption=caption)
+
+    print("⏳ Waiting for Meta container processing...")
+    for _ in range(12):
+        time.sleep(2)
+        try:
+            status_res = requests.get(
+                f"{ig_tools.GRAPH_URL}/{creation_id}?fields=status_code&access_token={ig_tools.ACCESS_TOKEN}"
+            )
+            if status_res.json().get("status_code") == "FINISHED":
+                break
+        except Exception:
+            pass
+
+    result = ig_tools.publish_media_container(creation_id)
 
     print(f"\n🎉 POST PUBLISHED LIVE TO INSTAGRAM! Post ID: {result.get('id')}\n")
     return result
