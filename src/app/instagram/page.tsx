@@ -24,12 +24,53 @@ export default function InstagramPage() {
   const [caption, setCaption] = useState("");
   const [isGenerating, setIsGenerating] = useState(false);
   const [isPublishing, setIsPublishing] = useState(false);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [publishedPostId, setPublishedPostId] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  // Compress image on client-side so it never exceeds Vercel's 4.5MB request limit
+  const compressImage = async (file: File): Promise<string> => {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      const objectUrl = URL.createObjectURL(file);
+      img.onload = () => {
+        URL.revokeObjectURL(objectUrl);
+        const maxDim = 1600;
+        let { width, height } = img;
+
+        if (width > maxDim || height > maxDim) {
+          if (width > height) {
+            height = Math.round((height * maxDim) / width);
+            width = maxDim;
+          } else {
+            width = Math.round((width * maxDim) / height);
+            height = maxDim;
+          }
+        }
+
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          return resolve(img.src);
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        // Compress as JPEG at 0.84 quality (~300KB - 600KB)
+        const compressedBase64 = canvas.toDataURL("image/jpeg", 0.84);
+        resolve(compressedBase64);
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(objectUrl);
+        reject(new Error("Failed to load image for optimization"));
+      };
+      img.src = objectUrl;
+    });
+  };
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const selected = e.target.files?.[0];
     if (!selected) return;
 
@@ -40,12 +81,48 @@ export default function InstagramPage() {
     const url = URL.createObjectURL(selected);
     setPreviewUrl(url);
 
-    // Convert to base64
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      setImageBase64(reader.result as string);
-    };
-    reader.readAsDataURL(selected);
+    if (selected.type.startsWith("image/")) {
+      try {
+        setStatusMessage("Optimizing image for fast analysis...");
+        const optimized = await compressImage(selected);
+        setImageBase64(optimized);
+        setStatusMessage(null);
+      } catch (err) {
+        console.error("Compression fallback to raw reader:", err);
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          setImageBase64(reader.result as string);
+          setStatusMessage(null);
+        };
+        reader.readAsDataURL(selected);
+      }
+    } else {
+      // For video or other media, read as base64
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        setImageBase64(reader.result as string);
+      };
+      reader.readAsDataURL(selected);
+    }
+  };
+
+  const parseSafeJson = async (res: Response) => {
+    const text = await res.text();
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      if (res.status === 413 || text.includes("Request Entity Too Large") || text.includes("FUNCTION_PAYLOAD_TOO_LARGE")) {
+        throw new Error(
+          "File payload exceeded server limit (4.5MB). For large videos, please compress or trim under 4MB."
+        );
+      }
+      throw new Error(text || `Server returned error (${res.status})`);
+    }
+    if (!res.ok) {
+      throw new Error(data?.error || `Server returned error (${res.status})`);
+    }
+    return data;
   };
 
   const handleGenerateCaption = async () => {
@@ -60,16 +137,12 @@ export default function InstagramPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           imageBase64,
-          mimeType: file.type || "image/jpeg",
+          mimeType: "image/jpeg",
           hint,
         }),
       });
 
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to generate caption");
-      }
-
+      const data = await parseSafeJson(res);
       setCaption(data.caption);
     } catch (err: unknown) {
       console.error(err);
@@ -80,27 +153,47 @@ export default function InstagramPage() {
   };
 
   const handlePublish = async () => {
-    if (!imageBase64 || !caption || !file) return;
+    if (!caption || !file) return;
 
     setIsPublishing(true);
     setError(null);
+    setStatusMessage("Staging media and publishing to Instagram...");
 
     try {
+      let publicUrl: string | undefined = undefined;
+
+      // If video or file is large (> 3MB), upload directly to tmpfiles from browser to bypass Vercel 4.5MB limit
+      if (file.type.startsWith("video/") || file.size > 3 * 1024 * 1024) {
+        setStatusMessage("Uploading media to staging host...");
+        const formData = new FormData();
+        formData.append("file", file);
+        const stageRes = await fetch("https://tmpfiles.org/api/v1/upload", {
+          method: "POST",
+          body: formData,
+        });
+
+        if (stageRes.ok) {
+          const stageData = await stageRes.json();
+          if (stageData?.data?.url) {
+            publicUrl = stageData.data.url.replace("tmpfiles.org/", "tmpfiles.org/dl/");
+          }
+        }
+      }
+
+      setStatusMessage("Creating container and publishing on Instagram...");
       const res = await fetch("/api/instagram/publish", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          imageBase64,
+          publicUrl,
+          imageBase64: publicUrl ? undefined : imageBase64,
           mimeType: file.type || "image/jpeg",
           caption,
+          isVideo: file.type.startsWith("video/"),
         }),
       });
 
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to publish post to Instagram");
-      }
-
+      const data = await parseSafeJson(res);
       setPublishedPostId(data.postId);
 
       confetti({
@@ -114,6 +207,7 @@ export default function InstagramPage() {
       setError(err instanceof Error ? err.message : "Error publishing to Instagram");
     } finally {
       setIsPublishing(false);
+      setStatusMessage(null);
     }
   };
 
@@ -155,6 +249,13 @@ export default function InstagramPage() {
             <span>SonicMap DAW</span>
           </Link>
         </header>
+
+        {statusMessage && (
+          <div className="p-3.5 rounded-xl bg-pink-950/40 border border-pink-500/30 text-pink-200 text-xs flex items-center gap-2.5 animate-pulse">
+            <RefreshCw className="w-4 h-4 animate-spin text-pink-400 shrink-0" />
+            <span>{statusMessage}</span>
+          </div>
+        )}
 
         {error && (
           <div className="p-4 rounded-xl bg-red-950/40 border border-red-500/30 text-red-300 text-sm flex items-start gap-3">

@@ -7,7 +7,13 @@ const GRAPH_URL = "https://graph.facebook.com/v20.0";
 export async function POST(req: Request) {
   try {
     const body = await req.json();
-    const { imageBase64, mimeType = "image/jpeg", caption = "" } = body;
+    const {
+      publicUrl: providedPublicUrl,
+      imageBase64,
+      mimeType = "image/jpeg",
+      caption = "",
+      isVideo: providedIsVideo,
+    } = body;
 
     const igUserId = process.env.INSTAGRAM_ACCOUNT_ID;
     const accessToken = process.env.META_ACCESS_TOKEN;
@@ -19,40 +25,44 @@ export async function POST(req: Request) {
       );
     }
 
-    if (!imageBase64) {
-      return NextResponse.json({ error: "No image data provided." }, { status: 400 });
+    let publicUrl = providedPublicUrl;
+
+    if (!publicUrl) {
+      if (!imageBase64) {
+        return NextResponse.json({ error: "No image or media URL provided." }, { status: 400 });
+      }
+
+      // Convert Base64 to Buffer/Blob for temporary hosting so Meta can ingest
+      const cleanBase64 = imageBase64.replace(/^data:[^;]+;base64,/, "");
+      const buffer = Buffer.from(cleanBase64, "base64");
+
+      const formData = new FormData();
+      const extension = mimeType.includes("png") ? "png" : mimeType.includes("mp4") ? "mp4" : "jpg";
+      const blob = new Blob([buffer], { type: mimeType });
+      formData.append("file", blob, `upload.${extension}`);
+
+      // Upload to tmpfiles for Meta server ingest
+      const stageRes = await fetch("https://tmpfiles.org/api/v1/upload", {
+        method: "POST",
+        body: formData,
+      });
+
+      if (!stageRes.ok) {
+        throw new Error(`Failed to stage media for Meta ingestion (${stageRes.status})`);
+      }
+
+      const stageData = await stageRes.json();
+      const rawUrl: string = stageData?.data?.url;
+      if (!rawUrl) {
+        throw new Error("Invalid response from media staging service.");
+      }
+
+      // Direct download URL
+      publicUrl = rawUrl.replace("tmpfiles.org/", "tmpfiles.org/dl/");
     }
 
-    // Convert Base64 to Buffer/Blob for temporary hosting so Meta can ingest
-    const cleanBase64 = imageBase64.replace(/^data:[^;]+;base64,/, "");
-    const buffer = Buffer.from(cleanBase64, "base64");
-
-    const formData = new FormData();
-    const extension = mimeType.includes("png") ? "png" : mimeType.includes("mp4") ? "mp4" : "jpg";
-    const blob = new Blob([buffer], { type: mimeType });
-    formData.append("file", blob, `upload.${extension}`);
-
-    // Upload to tmpfiles for Meta server ingest
-    const stageRes = await fetch("https://tmpfiles.org/api/v1/upload", {
-      method: "POST",
-      body: formData,
-    });
-
-    if (!stageRes.ok) {
-      throw new Error(`Failed to stage media for Meta ingestion (${stageRes.status})`);
-    }
-
-    const stageData = await stageRes.json();
-    const rawUrl: string = stageData?.data?.url;
-    if (!rawUrl) {
-      throw new Error("Invalid response from media staging service.");
-    }
-
-    // Direct download URL
-    const publicUrl = rawUrl.replace("tmpfiles.org/", "tmpfiles.org/dl/");
-
-    // 1. Create Meta Media Container
-    const isVideo = mimeType.startsWith("video/");
+    const isVideo =
+      providedIsVideo ?? (mimeType.startsWith("video/") || publicUrl.endsWith(".mp4") || publicUrl.endsWith(".mov"));
     const containerParams = new URLSearchParams({
       access_token: accessToken,
       caption: caption,
