@@ -75,6 +75,7 @@ export async function POST(req: Request) {
     if (isVideo) {
       containerParams.append("media_type", "REELS");
       containerParams.append("video_url", publicUrl);
+      containerParams.append("share_to_feed", "true");
     } else {
       containerParams.append("image_url", publicUrl);
     }
@@ -90,8 +91,9 @@ export async function POST(req: Request) {
 
     const creationId = containerData.id;
 
-    // Poll until Meta has finished downloading and processing media
-    for (let i = 0; i < 12; i++) {
+    // Poll until Meta has finished downloading and transcoding media
+    const maxPolls = isVideo ? 20 : 10;
+    for (let i = 0; i < maxPolls; i++) {
       await new Promise((r) => setTimeout(r, 2000));
       const statusRes = await fetch(`${GRAPH_URL}/${creationId}?fields=status_code&access_token=${accessToken}`);
       if (statusRes.ok) {
@@ -100,7 +102,7 @@ export async function POST(req: Request) {
           break;
         }
         if (statusData?.status_code === "ERROR") {
-          throw new Error("Meta reported an error processing this image. Please check the image format.");
+          throw new Error("Meta reported an error processing this media. Please ensure the format is supported (MP4/MOV H.264 or JPEG).");
         }
       }
     }

@@ -111,6 +111,7 @@ def create_media_container(
     if video_url:
         payload["media_type"] = "REELS"
         payload["video_url"] = video_url
+        payload["share_to_feed"] = "true"
     elif image_url:
         payload["image_url"] = image_url
     else:

@@ -151,15 +151,19 @@ def auto_post(file_path: str, user_hint: str = "", skip_confirm: bool = False):
     else:
         creation_id = ig_tools.create_media_container(image_url=public_url, caption=caption)
 
-    print("⏳ Waiting for Meta container processing...")
-    for _ in range(12):
+    print("⏳ Waiting for Meta container processing/transcoding...")
+    max_wait = 25 if is_video else 10
+    for _ in range(max_wait):
         time.sleep(2)
         try:
             status_res = requests.get(
                 f"{ig_tools.GRAPH_URL}/{creation_id}?fields=status_code&access_token={ig_tools.ACCESS_TOKEN}"
             )
-            if status_res.json().get("status_code") == "FINISHED":
+            status_data = status_res.json()
+            if status_data.get("status_code") == "FINISHED":
                 break
+            if status_data.get("status_code") == "ERROR":
+                raise RuntimeError(f"Meta container transcoding failed: {status_data}")
         except Exception:
             pass
 
