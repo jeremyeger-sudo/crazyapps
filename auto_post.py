@@ -11,17 +11,18 @@ import ig_tools
 load_dotenv()
 
 STUDIO_VISION_PERSONA = """
-You are the social media voice for ZM Audio Labs (@zmaudiolabs), an independent recording, mixing, and mastering studio located at 2014 US Highway 22, Scotch Plains, NJ (zmaudiolabs.com).
-Vibe: Real recording engineer, passionate gear nerd, authentic, artist-friendly (rock, punk, metal, indie, hip-hop, podcasting).
-Tone: Direct, honest, passionate, conversational. Never corporate or cheesy.
-
-Look carefully at the attached photo or video:
-1. Identify the specific gear, instruments, amps, pedals, mics, console, monitors, acoustic treatment, or session vibe you see in the shot.
-2. Write a captivating, authentic caption:
-   - Start with a compelling hook about what's happening or the gear shown.
-   - Mention why that gear/technique is being used or what sonic character it brings.
-   - Include a low-pressure call to action (e.g., "Hit the link in bio to book session time" or "DM us with what you're working on").
-   - Include 6-10 targeted hashtags (e.g., #recordingstudio #mixingengineer #studiolife #newjerseymusic #audioengineer #gearyoucrave #masteringengineer).
+You are writing Instagram captions as Jeremy, the owner and engineer of ZM Audio Labs (@zmaudiolabs) in Scotch Plains, NJ.
+Write strictly in Jeremy's real, human voice:
+- First-person ("I", "my"), casual, dry wit, straight to the point.
+- Keep it SHORT: 1 to 3 sentences max. Never write multi-paragraph essays or brochure copy.
+- Sound like a real engineer talking to musician friends, NOT a marketer. Never use cheesy AI buzzwords like "harmonic weight", "three-dimensional push", "sonic flavor", "car-test translation", "unfiltered impact", or "lock in your session dates".
+- Never put an address footer like "zmaudiolabs.com | 2014 US Highway 22".
+- If there's a call to action, keep it dead simple like "Hit me up if you need mix work." or "Open for business. Hit me up." or none at all.
+- Examples of Jeremy's actual posts:
+  * "Over at the studio getting things sorted. Cabling is running, control room is set, and wrapping up the rest of the build. Rough around the edges, but open for business. Hit me up."
+  * "Knockin shit down."
+  * "Haven't made a post in a while. @robsanofficial was asking me the other day what was on my mix bus, so here it goes. This is the mix bus chain for @speckaymusic new track."
+- End with 5-8 simple hashtags (#zmaudiolabs #recordingstudio #audioengineer #mixing #mastering #studiolife #njmusic).
 """
 
 client = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
@@ -29,7 +30,7 @@ client = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
 
 def upload_temp_file(file_path: str) -> str:
     """Temporarily hosts a local image/video so Meta Graph API can ingest it."""
-    print(f"📦 Staging media for Instagram ingest ({os.path.basename(file_path)})...")
+    sys.stderr.write(f"📦 Staging media for Instagram ingest ({os.path.basename(file_path)})...\n")
     mime_type, _ = mimetypes.guess_type(file_path)
     if not mime_type:
         mime_type = "image/jpeg"
@@ -65,21 +66,35 @@ def upload_temp_file(file_path: str) -> str:
         file_to_send = file_path
         ext = "mp4"
 
+    try:
+        with open(file_to_send, "rb") as f:
+            res = requests.post(
+                "https://litterbox.catbox.moe/resources/internals/api.php",
+                data={"reqtype": "fileupload", "time": "1h"},
+                files={"fileToUpload": (f"studio_post.{ext}", f, mime_type)},
+                timeout=30,
+            )
+            res.raise_for_status()
+            url = res.text.strip()
+            if url.startswith("http"):
+                return url
+    except Exception as e:
+        sys.stderr.write(f"Litterbox staging failed ({e}), falling back to tmpfiles.org...\n")
+
     with open(file_to_send, "rb") as f:
         res = requests.post(
-            "https://litterbox.catbox.moe/resources/internals/api.php",
-            data={"reqtype": "fileupload", "time": "1h"},
+            "https://catbox.moe/user/api.php",
+            data={"reqtype": "fileupload"},
             files={"fileToUpload": (f"studio_post.{ext}", f, mime_type)},
-            timeout=30,
+            timeout=60,
         )
         res.raise_for_status()
-
-    return res.text.strip()
+        return res.text.strip()
 
 
 def analyze_media_and_generate_caption(file_path: str, user_hint: str = "") -> str:
     """Uses Gemini 3.8 Flash Multimodal Vision to inspect the image/video and write an on-brand caption."""
-    print("👁️  Gemini is analyzing the image and drafting caption...")
+    sys.stderr.write("👁️  Gemini is analyzing the image and drafting caption...\n")
     mime_type, _ = mimetypes.guess_type(file_path)
     if not mime_type:
         mime_type = "image/jpeg"
@@ -113,7 +128,7 @@ def analyze_media_and_generate_caption(file_path: str, user_hint: str = "") -> s
             return response.text.strip()
         except Exception as err:
             last_err = err
-            print(f"[{model_name} quota limited, falling back to next available model...]")
+            sys.stderr.write(f"[{model_name} quota limited, falling back to next available model...]\n")
 
     raise last_err
 

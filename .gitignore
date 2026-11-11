@@ -43,3 +43,11 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# media processing
+tmp/
+output/
+test_output/
+public/uploads/
+public/rendered/
+

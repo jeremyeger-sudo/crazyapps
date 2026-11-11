@@ -135,3 +135,51 @@ To view all comments that have been handled:
 ```bash
 python3 -c "import sqlite3; conn = sqlite3.connect('agent_state.db'); [print(r) for r in conn.execute('SELECT * FROM processed_interactions').fetchall()]"
 ```
+
+---
+
+## 🎬 FFmpeg Social Media Video Editor & Caption Generator
+
+Chop up video clips, adapt to 9:16 vertical social layout with blurred background, generate timestamped speech-to-text with Gemini 3.8 Flash, and burn high-impact captions directly onto the video.
+
+### 1. In-Chat & CLI Usage (`video_editor.py`)
+
+When you upload a video in chat or place it in the workspace:
+
+#### Autonomous 1-Step Social Reel Creation:
+```bash
+python3 video_editor.py auto input.mp4 --style hormozi --aspect 9:16
+```
+This automatically:
+- Extracts audio & transcribes with Gemini
+- Identifies the highest-energy hook/clip
+- Cuts the clip section
+- Formats to 9:16 vertical Reels format with blurred background padding
+- Burns animated viral captions
+- Exports ready-to-post MP4 in `output/`
+
+#### Custom Trimming & Subtitle Styles:
+```bash
+python3 video_editor.py render input.mp4 --start 5.0 --end 30.0 --style hormozi --aspect 9:16 -o output/clip.mp4
+```
+
+Available styles:
+- `hormozi`: Bold yellow/white contrast, heavy black outline, drop shadow, punchy uppercase
+- `neon`: Cyber cyan text with vibrant purple glow
+- `box`: Clean white subtitles on a rounded dark translucent pill box
+- `minimal`: Elegant clean subtitles
+
+### 2. Interactive Web Video Studio
+
+Launch the Next.js web application:
+```bash
+npm run dev
+```
+Visit `http://localhost:3000/video-editor` to:
+- Drag & drop video files
+- Scrub the timeline and set in/out points
+- Auto-generate captions and pick AI-detected highlight clips
+- Preview and customize subtitle fonts, styles, and screen position
+- Render on the fly with FFmpeg
+- 1-click publish directly to Instagram as a Reel (@zmaudiolabs)
+
