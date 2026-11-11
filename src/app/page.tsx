@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useRef, useEffect } from "react";
+import Link from "next/link";
 import confetti from "canvas-confetti";
 import {
   Upload,
@@ -12,6 +13,9 @@ import {
   RefreshCw,
   Image as ImageIcon,
   Key,
+  Video as VideoIcon,
+  Share2,
+  Smartphone,
 } from "lucide-react";
 import { InstagramIcon } from "@/components/InstagramIcon";
 import { SettingsModal } from "@/components/SettingsModal";
@@ -282,6 +286,64 @@ export default function InstagramPage() {
     }
   };
 
+  const handleNativeShare = async () => {
+    if (!file && !optimizedBlob) return;
+
+    try {
+      // 1. Copy caption to clipboard so user can simply paste into Instagram
+      if (caption) {
+        await navigator.clipboard.writeText(caption);
+      }
+
+      const fileToShare = optimizedBlob
+        ? new File([optimizedBlob], "zmaudio_post.jpg", { type: "image/jpeg" })
+        : file;
+
+      // 2. Use Web Share API if supported (mobile Safari on iOS / Chrome on Android)
+      if (
+        fileToShare &&
+        typeof navigator !== "undefined" &&
+        navigator.canShare &&
+        navigator.canShare({ files: [fileToShare] })
+      ) {
+        setStatusMessage("Opening native share sheet... Select Instagram!");
+        await navigator.share({
+          files: [fileToShare],
+          title: "ZM Audio Labs Post",
+          text: caption,
+        });
+        setStatusMessage("✅ Shared to Instagram! Caption copied to clipboard.");
+        return;
+      }
+
+      // 3. Fallback: Download file & trigger Instagram app deep link
+      const blobUrl = optimizedBlob
+        ? URL.createObjectURL(optimizedBlob)
+        : previewUrl || (file ? URL.createObjectURL(file) : null);
+
+      if (blobUrl) {
+        const a = document.createElement("a");
+        a.href = blobUrl;
+        a.download = file?.name || "zmaudio_post.jpg";
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+      }
+
+      setStatusMessage("✅ Caption copied & media saved! Opening Instagram app...");
+
+      setTimeout(() => {
+        const isVid = file?.type.startsWith("video/");
+        window.location.href = isVid ? "instagram-reels://share" : "instagram://camera";
+      }, 600);
+    } catch (err: any) {
+      if (err.name !== "AbortError") {
+        console.error("Native share error:", err);
+        setError("Could not launch native share: " + (err.message || String(err)));
+      }
+    }
+  };
+
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100 selection:bg-pink-500 selection:text-white">
       {/* Background ambient glow */}
@@ -311,6 +373,24 @@ export default function InstagramPage() {
               </p>
             </div>
           </div>
+
+          {/* Navigation Tabs */}
+          <nav className="hidden md:flex items-center gap-1 bg-zinc-950/80 p-1 rounded-xl border border-zinc-800">
+            <Link
+              href="/"
+              className="px-3.5 py-1.5 rounded-lg text-xs font-semibold text-pink-300 bg-pink-500/10 border border-pink-500/20 shadow-sm transition-all flex items-center gap-1.5"
+            >
+              <InstagramIcon className="w-3.5 h-3.5 text-pink-400" />
+              Photo Post Studio
+            </Link>
+            <Link
+              href="/video-editor"
+              className="px-3.5 py-1.5 rounded-lg text-xs font-medium text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/50 transition-all flex items-center gap-1.5"
+            >
+              <VideoIcon className="w-3.5 h-3.5 text-zinc-400" />
+              Reel Video Editor
+            </Link>
+          </nav>
 
           <div className="flex items-center gap-2">
             <button
@@ -477,23 +557,37 @@ export default function InstagramPage() {
               />
             </div>
 
-            <button
-              onClick={handlePublish}
-              disabled={!caption || isPublishing}
-              className="w-full flex items-center justify-center gap-2 py-3.5 px-4 rounded-xl bg-gradient-to-r from-pink-500 to-rose-600 hover:from-pink-400 hover:to-rose-500 text-white font-bold text-sm shadow-xl shadow-rose-600/20 transition disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              {isPublishing ? (
-                <>
-                  <RefreshCw className="w-4 h-4 animate-spin" />
-                  <span>Publishing live to Instagram...</span>
-                </>
-              ) : (
-                <>
-                  <Send className="w-4 h-4" />
-                  <span>Publish Live to @zmaudiolabs</span>
-                </>
-              )}
-            </button>
+            <div className="space-y-2 pt-2">
+              <button
+                onClick={handleNativeShare}
+                disabled={!file}
+                className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-gradient-to-r from-pink-500 to-rose-600 hover:from-pink-400 hover:to-rose-500 text-white font-bold text-sm shadow-xl shadow-rose-600/20 transition disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <Smartphone className="w-4 h-4" />
+                <span>Share via Instagram App (Safe Handoff)</span>
+              </button>
+
+              <button
+                onClick={handlePublish}
+                disabled={!caption || isPublishing}
+                className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white font-medium text-xs border border-zinc-800 transition disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                {isPublishing ? (
+                  <>
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                    <span>Publishing directly via Meta API...</span>
+                  </>
+                ) : (
+                  <>
+                    <Send className="w-3.5 h-3.5" />
+                    <span>Publish Directly via Meta Graph API</span>
+                  </>
+                )}
+              </button>
+              <p className="text-[10px] text-zinc-500 text-center">
+                Safe Handoff opens the native Instagram app with media &amp; copies caption to clipboard.
+              </p>
+            </div>
           </div>
         </div>
       </div>
