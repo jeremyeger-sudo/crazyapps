@@ -96,6 +96,139 @@ const TOOLS = [
       required: ["comment_id", "reply_text"],
     },
   },
+  {
+    name: "publish_instagram_reel",
+    description:
+      "Publishes an Instagram Reel to @zmaudiolabs with full control over custom cover/thumbnail, caption, and whether it appears on both the profile grid and Reels tab.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        video_url: {
+          type: "string",
+          description: "Public HTTPS URL of the video (MP4/MOV).",
+        },
+        caption: {
+          type: "string",
+          description: "Caption text with hashtags.",
+        },
+        cover_url: {
+          type: "string",
+          description: "Optional public image URL for custom video cover/thumbnail.",
+        },
+        share_to_feed: {
+          type: "boolean",
+          description: "Whether to share the Reel to both the main profile grid and the Reels tab (default: true).",
+          default: true,
+        },
+      },
+      required: ["video_url"],
+    },
+  },
+  {
+    name: "publish_instagram_carousel",
+    description:
+      "Publishes a swipeable carousel post of 2 to 10 photos/videos to @zmaudiolabs with a unified caption.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        media_urls: {
+          type: "array",
+          items: { type: "string" },
+          description: "Array of 2-10 public HTTPS media URLs (images or videos).",
+        },
+        caption: {
+          type: "string",
+          description: "Caption for the carousel post.",
+        },
+      },
+      required: ["media_urls"],
+    },
+  },
+  {
+    name: "get_account_profile",
+    description:
+      "Retrieves current ZM Audio Labs Instagram profile details, follower count, total post count, and bio.",
+    inputSchema: {
+      type: "object",
+      properties: {},
+    },
+  },
+  {
+    name: "get_recent_posts",
+    description:
+      "Retrieves the latest posts published on @zmaudiolabs with permalinks, like counts, and comment counts.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        limit: {
+          type: "integer",
+          description: "Number of recent posts to retrieve (default 10).",
+          default: 10,
+        },
+      },
+    },
+  },
+  {
+    name: "check_publishing_limit",
+    description:
+      "Checks the current 24-hour Instagram publishing quota and rate limit usage (out of 100 posts/day allowance).",
+    inputSchema: {
+      type: "object",
+      properties: {},
+    },
+  },
+  {
+    name: "hide_comment",
+    description: "Hides or unhides a specific comment on a ZM Audio Labs post.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        comment_id: {
+          type: "string",
+          description: "ID of the comment to hide or unhide.",
+        },
+        hide: {
+          type: "boolean",
+          description: "True to hide, False to unhide (default: true).",
+          default: true,
+        },
+      },
+      required: ["comment_id"],
+    },
+  },
+  {
+    name: "delete_comment",
+    description: "Permanently deletes a spam, scam, or abusive comment from a ZM Audio Labs post.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        comment_id: {
+          type: "string",
+          description: "ID of the comment to delete.",
+        },
+      },
+      required: ["comment_id"],
+    },
+  },
+  {
+    name: "generate_reel_script",
+    description:
+      "Generates a high-retention 30-45s Instagram Reel script (hook, visual cues, voiceover, call-to-action) for studio sessions, gear reviews, or mixing tips.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        topic: {
+          type: "string",
+          description: "Topic or gear piece (e.g., 'analog summing mixer', 'mic placement on snare').",
+        },
+        tone: {
+          type: "string",
+          description: "Optional tone override (default: authentic, gear nerd, punchy).",
+        },
+      },
+      required: ["topic"],
+    },
+  },
 ];
 
 const CORS_HEADERS = {
@@ -317,6 +450,150 @@ async function handleToolCall(name: string, args: Record<string, any>) {
     const data = await res.json();
     if (!res.ok) throw new Error(`Failed to reply: ${JSON.stringify(data)}`);
     return `Replied successfully: ${JSON.stringify(data)}`;
+  }
+
+  if (name === "publish_instagram_reel") {
+    const { video_url, caption = "", cover_url, share_to_feed = true } = args;
+    if (!video_url) throw new Error("video_url is required");
+    if (!igUserId || !accessToken) throw new Error("INSTAGRAM_ACCOUNT_ID and META_ACCESS_TOKEN must be configured.");
+
+    const params = new URLSearchParams({
+      media_type: "REELS",
+      video_url,
+      caption,
+      share_to_feed: share_to_feed ? "true" : "false",
+      access_token: accessToken,
+    });
+    if (cover_url) params.append("cover_url", cover_url);
+
+    const containerRes = await fetch(`${GRAPH_URL}/${igUserId}/media`, { method: "POST", body: params });
+    const containerData = await containerRes.json();
+    if (!containerRes.ok || !containerData.id) throw new Error(`Reel container error: ${JSON.stringify(containerData)}`);
+
+    const creationId = containerData.id;
+    for (let i = 0; i < 20; i++) {
+      await new Promise((r) => setTimeout(r, 2000));
+      const checkRes = await fetch(`${GRAPH_URL}/${creationId}?fields=status_code&access_token=${accessToken}`);
+      const checkData = await checkRes.json();
+      if (checkData.status_code === "FINISHED") break;
+      if (checkData.status_code === "ERROR") throw new Error(`Reel transcoding error: ${JSON.stringify(checkData)}`);
+    }
+
+    const pubRes = await fetch(`${GRAPH_URL}/${igUserId}/media_publish`, {
+      method: "POST",
+      body: new URLSearchParams({ creation_id: creationId, access_token: accessToken }),
+    });
+    const pubData = await pubRes.json();
+    if (!pubRes.ok || !pubData.id) throw new Error(`Publish error: ${JSON.stringify(pubData)}`);
+    return `Successfully published Reel to @zmaudiolabs! Post ID: ${pubData.id}`;
+  }
+
+  if (name === "publish_instagram_carousel") {
+    const { media_urls = [], caption = "" } = args;
+    if (media_urls.length < 2 || media_urls.length > 10) throw new Error("Carousel requires 2 to 10 media URLs.");
+    if (!igUserId || !accessToken) throw new Error("Credentials not configured.");
+
+    const childIds: string[] = [];
+    for (const url of media_urls) {
+      const isVid = url.endsWith(".mp4") || url.endsWith(".mov") || url.includes("video");
+      const p = new URLSearchParams({ is_carousel_item: "true", access_token: accessToken });
+      if (isVid) {
+        p.append("media_type", "VIDEO");
+        p.append("video_url", url);
+      } else {
+        p.append("image_url", url);
+      }
+      const cRes = await fetch(`${GRAPH_URL}/${igUserId}/media`, { method: "POST", body: p });
+      const cData = await cRes.json();
+      if (!cRes.ok || !cData.id) throw new Error(`Child container error: ${JSON.stringify(cData)}`);
+      childIds.push(cData.id);
+    }
+
+    // Wait for children
+    for (const cid of childIds) {
+      for (let i = 0; i < 15; i++) {
+        await new Promise((r) => setTimeout(r, 2000));
+        const check = await (await fetch(`${GRAPH_URL}/${cid}?fields=status_code&access_token=${accessToken}`)).json();
+        if (check.status_code === "FINISHED") break;
+      }
+    }
+
+    const carRes = await fetch(`${GRAPH_URL}/${igUserId}/media`, {
+      method: "POST",
+      body: new URLSearchParams({
+        media_type: "CAROUSEL",
+        children: childIds.join(","),
+        caption,
+        access_token: accessToken,
+      }),
+    });
+    const carData = await carRes.json();
+    if (!carRes.ok || !carData.id) throw new Error(`Carousel container error: ${JSON.stringify(carData)}`);
+
+    const pubRes = await fetch(`${GRAPH_URL}/${igUserId}/media_publish`, {
+      method: "POST",
+      body: new URLSearchParams({ creation_id: carData.id, access_token: accessToken }),
+    });
+    const pubData = await pubRes.json();
+    return `Successfully published Carousel to @zmaudiolabs! Post ID: ${pubData.id} (${media_urls.length} slides)`;
+  }
+
+  if (name === "get_account_profile") {
+    if (!igUserId || !accessToken) throw new Error("Credentials not configured.");
+    const res = await fetch(
+      `${GRAPH_URL}/${igUserId}?fields=id,username,name,biography,followers_count,follows_count,media_count,website&access_token=${accessToken}`
+    );
+    const data = await res.json();
+    return JSON.stringify(data, null, 2);
+  }
+
+  if (name === "get_recent_posts") {
+    const limit = args.limit || 10;
+    if (!igUserId || !accessToken) throw new Error("Credentials not configured.");
+    const res = await fetch(
+      `${GRAPH_URL}/${igUserId}/media?fields=id,caption,media_type,like_count,comments_count,permalink,timestamp&limit=${limit}&access_token=${accessToken}`
+    );
+    const data = await res.json();
+    return JSON.stringify(data.data || [], null, 2);
+  }
+
+  if (name === "check_publishing_limit") {
+    if (!igUserId || !accessToken) throw new Error("Credentials not configured.");
+    const res = await fetch(
+      `${GRAPH_URL}/${igUserId}/content_publishing_limit?fields=config,quota_usage&access_token=${accessToken}`
+    );
+    const data = await res.json();
+    return JSON.stringify(data, null, 2);
+  }
+
+  if (name === "hide_comment") {
+    const { comment_id, hide = true } = args;
+    if (!comment_id) throw new Error("comment_id is required.");
+    if (!accessToken) throw new Error("META_ACCESS_TOKEN is required.");
+    const res = await fetch(`${GRAPH_URL}/${comment_id}`, {
+      method: "POST",
+      body: new URLSearchParams({ hide: hide ? "true" : "false", access_token: accessToken }),
+    });
+    const data = await res.json();
+    return `Comment ${comment_id} ${hide ? "hidden" : "unhidden"}: ${JSON.stringify(data)}`;
+  }
+
+  if (name === "delete_comment") {
+    const { comment_id } = args;
+    if (!comment_id) throw new Error("comment_id is required.");
+    if (!accessToken) throw new Error("META_ACCESS_TOKEN is required.");
+    const res = await fetch(`${GRAPH_URL}/${comment_id}?access_token=${accessToken}`, { method: "DELETE" });
+    const data = await res.json();
+    return `Comment ${comment_id} deleted: ${JSON.stringify(data)}`;
+  }
+
+  if (name === "generate_reel_script") {
+    const { topic, tone = "authentic, gear nerd, punchy" } = args;
+    if (!geminiApiKey) throw new Error("GEMINI_API_KEY is not configured.");
+    const ai = new GoogleGenAI({ apiKey: geminiApiKey });
+    const prompt = `Draft a high-retention 30-45s Instagram Reel script for ZM Audio Labs (@zmaudiolabs, 2014 US Highway 22, Scotch Plains, NJ).\nTopic: ${topic}\nTone: ${tone}\n\nInclude: 1. Hook (0-3s), 2. Visual actions & voiceover (4-25s), 3. Booking CTA (zmaudiolabs.com / DM), 4. Caption + hashtags.`;
+    const res = await ai.models.generateContent({ model: "gemini-3.5-flash-lite", contents: prompt });
+    return res.text || "";
   }
 
   throw new Error(`Unknown tool: ${name}`);

@@ -145,14 +145,174 @@ def publish_media_container(creation_id: str) -> Dict[str, Any]:
 
 
 def publish_photo(image_url: str, caption: str) -> Dict[str, Any]:
-    """Convenience helper to upload and publish a photo post in one step.
+    """Convenience helper to upload and publish a photo post in one step."""
+    creation_id = create_media_container(image_url=image_url, caption=caption)
+    wait_for_container(creation_id)
+    return publish_media_container(creation_id)
+
+
+def wait_for_container(creation_id: str, max_attempts: int = 15, delay: int = 2) -> Dict[str, Any]:
+    """Polls a media container until processing status is FINISHED or throws on ERROR."""
+    import time
+    for _ in range(max_attempts):
+        time.sleep(delay)
+        res = requests.get(
+            f"{GRAPH_URL}/{creation_id}",
+            params={"fields": "status_code,status", "access_token": ACCESS_TOKEN},
+        )
+        if res.ok:
+            data = res.json()
+            status_code = data.get("status_code")
+            if status_code == "FINISHED":
+                return data
+            elif status_code == "ERROR":
+                raise RuntimeError(f"Meta container processing failed: {data}")
+    return {"status_code": "TIMEOUT"}
+
+
+def get_account_profile() -> Dict[str, Any]:
+    """Retrieves ZM Audio Labs profile info, follower count, and media stats."""
+    if not IG_USER_ID or not ACCESS_TOKEN:
+        raise ValueError("INSTAGRAM_ACCOUNT_ID and META_ACCESS_TOKEN must be set.")
+    url = f"{GRAPH_URL}/{IG_USER_ID}"
+    params = {
+        "fields": "id,username,name,biography,followers_count,follows_count,media_count,website",
+        "access_token": ACCESS_TOKEN,
+    }
+    res = requests.get(url, params=params)
+    res.raise_for_status()
+    return res.json()
+
+
+def get_content_publishing_limit() -> Dict[str, Any]:
+    """Retrieves current 24-hour rate limit and quota usage (out of 100 posts/day)."""
+    if not IG_USER_ID or not ACCESS_TOKEN:
+        raise ValueError("INSTAGRAM_ACCOUNT_ID and META_ACCESS_TOKEN must be set.")
+    url = f"{GRAPH_URL}/{IG_USER_ID}/content_publishing_limit"
+    params = {
+        "fields": "config,quota_usage",
+        "access_token": ACCESS_TOKEN,
+    }
+    res = requests.get(url, params=params)
+    res.raise_for_status()
+    return res.json()
+
+
+def get_recent_posts(limit: int = 10) -> List[Dict[str, Any]]:
+    """Retrieves recent posts with performance metrics (likes, comment counts, permalinks)."""
+    if not IG_USER_ID or not ACCESS_TOKEN:
+        raise ValueError("INSTAGRAM_ACCOUNT_ID and META_ACCESS_TOKEN must be set.")
+    url = f"{GRAPH_URL}/{IG_USER_ID}/media"
+    params = {
+        "fields": "id,caption,media_type,like_count,comments_count,permalink,timestamp",
+        "limit": limit,
+        "access_token": ACCESS_TOKEN,
+    }
+    res = requests.get(url, params=params)
+    res.raise_for_status()
+    return res.json().get("data", [])
+
+
+def hide_comment(comment_id: str, hide: bool = True) -> Dict[str, Any]:
+    """Hides or unhides a specific comment on a post."""
+    if not ACCESS_TOKEN:
+        raise ValueError("META_ACCESS_TOKEN must be set.")
+    url = f"{GRAPH_URL}/{comment_id}"
+    payload = {
+        "hide": "true" if hide else "false",
+        "access_token": ACCESS_TOKEN,
+    }
+    res = requests.post(url, data=payload)
+    res.raise_for_status()
+    return res.json()
+
+
+def delete_comment(comment_id: str) -> Dict[str, Any]:
+    """Permanently deletes a spam or abusive comment."""
+    if not ACCESS_TOKEN:
+        raise ValueError("META_ACCESS_TOKEN must be set.")
+    url = f"{GRAPH_URL}/{comment_id}"
+    params = {"access_token": ACCESS_TOKEN}
+    res = requests.delete(url, params=params)
+    res.raise_for_status()
+    return res.json()
+
+
+def publish_reel(
+    video_url: str,
+    caption: str = "",
+    cover_url: Optional[str] = None,
+    share_to_feed: bool = True,
+) -> Dict[str, Any]:
+    """Publishes an Instagram Reel with optional cover image and feed sharing flag."""
+    if not IG_USER_ID or not ACCESS_TOKEN:
+        raise ValueError("INSTAGRAM_ACCOUNT_ID and META_ACCESS_TOKEN must be set.")
+    url = f"{GRAPH_URL}/{IG_USER_ID}/media"
+    payload = {
+        "media_type": "REELS",
+        "video_url": video_url,
+        "caption": caption,
+        "share_to_feed": "true" if share_to_feed else "false",
+        "access_token": ACCESS_TOKEN,
+    }
+    if cover_url:
+        payload["cover_url"] = cover_url
+
+    res = requests.post(url, data=payload)
+    res.raise_for_status()
+    creation_id = res.json().get("id")
+
+    wait_for_container(creation_id)
+    return publish_media_container(creation_id)
+
+
+def publish_carousel(items: List[Dict[str, str]], caption: str = "") -> Dict[str, Any]:
+    """Publishes a carousel post of up to 10 photos/videos.
     
     Args:
-        image_url: Public HTTPS URL of the image to post.
-        caption: Post caption.
-        
-    Returns:
-        Dictionary with published post 'id'.
+        items: List of dicts, each having {'type': 'image'|'video', 'url': str}
+        caption: Caption for the entire carousel post.
     """
-    creation_id = create_media_container(image_url=image_url, caption=caption)
-    return publish_media_container(creation_id)
+    if not IG_USER_ID or not ACCESS_TOKEN:
+        raise ValueError("INSTAGRAM_ACCOUNT_ID and META_ACCESS_TOKEN must be set.")
+    if len(items) < 2 or len(items) > 10:
+        raise ValueError("Carousel requires between 2 and 10 items.")
+
+    child_container_ids = []
+    for item in items:
+        is_vid = item.get("type") == "video" or item.get("url", "").endswith((".mp4", ".mov"))
+        url = f"{GRAPH_URL}/{IG_USER_ID}/media"
+        payload = {
+            "is_carousel_item": "true",
+            "access_token": ACCESS_TOKEN,
+        }
+        if is_vid:
+            payload["media_type"] = "VIDEO"
+            payload["video_url"] = item["url"]
+        else:
+            payload["image_url"] = item["url"]
+
+        res = requests.post(url, data=payload)
+        res.raise_for_status()
+        child_id = res.json().get("id")
+        child_container_ids.append(child_id)
+
+    # Wait for all child containers to finish processing
+    for cid in child_container_ids:
+        wait_for_container(cid)
+
+    # Create carousel container
+    url = f"{GRAPH_URL}/{IG_USER_ID}/media"
+    payload = {
+        "media_type": "CAROUSEL",
+        "children": ",".join(child_container_ids),
+        "caption": caption,
+        "access_token": ACCESS_TOKEN,
+    }
+    res = requests.post(url, data=payload)
+    res.raise_for_status()
+    carousel_id = res.json().get("id")
+
+    wait_for_container(carousel_id)
+    return publish_media_container(carousel_id)
+
